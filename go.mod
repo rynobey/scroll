@@ -1,6 +1,6 @@
 module github.com/rynobey/scroll
 
-go 1.25.3
+go 1.25.9
 
 require (
 	github.com/BurntSushi/toml v1.6.0

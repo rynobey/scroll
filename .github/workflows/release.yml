@@ -18,6 +18,9 @@ jobs:
           go-version-file: go.mod
           cache: true
 
+      - name: Generate third-party license bundle
+        run: make licenses
+
       - name: Build cross-platform binaries
         run: make release
 
@@ -36,6 +39,7 @@ jobs:
             mkdir -p "${pkg}"
             cp "${f}" "${pkg}/scroll"
             cp ../LICENSE ../README.md "${pkg}/"
+            cp -r ../third_party "${pkg}/third_party"
             tar czf "${pkg}.tar.gz" "${pkg}"
             sha256sum "${pkg}.tar.gz" >> "checksums.txt"
             rm -rf "${pkg}"

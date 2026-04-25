@@ -265,26 +265,38 @@ the derived geometry; both static and interactive modes honour it.
 
 ### Image rendering
 
-The `imgproto` package detects the best available image-rendering
-protocol and supplies the escape sequences to render an image at
-a specific cell size. The auto-detection chain (overridable via
-`SCROLL_IMG_PROTO`):
+The `imgproto` package picks how to draw images at a given
+cell size. Two categories of "rendering" exist here, with very
+different fidelity:
+
+- **Impression rendering** (default). The image is approximated
+  as a grid of coloured Unicode block glyphs, one per cell, with
+  the best 2-colour fit per cell chosen by k-means on
+  sub-pixels. The result is a recognisable low-resolution
+  rendition — useful for "I want to see what's in this photo /
+  diagram while reading the doc" — but visibly blocky and not
+  pixel-accurate. Sub-pixel features and small text inside an
+  image won't survive. This is how the auto-detected default
+  path works.
+- **Pixel-accurate rendering** via a real terminal graphics
+  protocol (Kitty / Sixel / iTerm). Only Kitty is currently
+  wired up, and it's **experimental** — not on the auto-detect
+  chain. Opt in via `SCROLL_IMG_PROTO=kitty,fineblocks,blocks`.
+
+The auto-detection chain (overridable via `SCROLL_IMG_PROTO`)
+is impression-only:
 
 1. **FineBlocks** — 3×5 sub-pixel grid via a custom PUA-patched
-   font. Used when fontconfig resolves our PUA range to a
-   `…Scroll`-suffixed family. See [fine-blocks.md](fine-blocks.md).
+   font. The highest-fidelity *impression* tier; still not
+   pixel-accurate. Used when fontconfig resolves our PUA range
+   to a `…Scroll`-suffixed family. See
+   [fine-blocks.md](fine-blocks.md).
 2. **Blocks** — Unicode quadrant + sextant glyphs with truecolor
    SGR. Works on every modern terminal with 24-bit colour and a
-   font containing the standard block glyphs.
+   font containing the standard block glyphs. Lower spatial
+   resolution than FineBlocks but no font setup.
 3. **None** — plain `[image: alt]` placeholder (in the `image`
    theme element) when no graphics protocol is usable.
-
-`Kitty` (the native graphics protocol covering Kitty, WezTerm,
-Ghostty) is **experimental** and excluded from the auto chain
-because it hasn't been exercised across enough terminal
-configurations. Opt in explicitly with
-`SCROLL_IMG_PROTO=kitty,blocks` (the trailing fallback ensures
-non-Kitty terminals still get something).
 
 For directions we tried and dropped — fine-blocks v2 and the
 mmdc + tesseract OCR mermaid path — see
@@ -315,47 +327,19 @@ see [roadmap.md](roadmap.md).
 
 ## Configuration
 
-TOML at `~/.config/scroll/config.toml`, with `--config PATH` and
-`--theme NAME` flags to override. Structured base mirrors glow's
-element names; templates extend per-element where useful.
+TOML at `~/.config/scroll/config.toml` with `--config PATH` and
+`--theme NAME` flags to override. The structured base mirrors
+glow's element names; the template DSL extends per-element
+where useful.
 
-Minimal example:
-
-```toml
-max_width = 120
-side_margin = 4
-line_spacing = 1
-section_spacing = 2
-list_indent = 2
-blockquote_indent = 2
-columns = 1
-scroll_mode = "top"
-code_style = "monokai"
-
-[h1]
-color = "#215"
-bold = true
-blank_above = 2
-blank_below = 1
-template = "{215}{bold}{text}\n{8}{rule}"
-
-[table]
-style = "grid"
-border_color = "8"
-header_bold = true
-auto_fit = true
-min_col_width = 8
-max_col_width = 40
-cell_padding = 1
-wrap_cells = true
-outer_border = false
-row_separator = true
-```
+The schema, the DSL, worked examples, and a recipe book all
+live in [configuration.md](configuration.md).
+[`examples/config.toml.example`](../examples/config.toml.example)
+is a curated copy-and-tweak starter file.
 
 `scroll --print-theme` dumps the fully resolved theme (built-in
 default layered with whatever your config changed) as TOML —
-useful both for inspecting what a config actually does and as a
-starter config.
+useful for inspecting what a config actually does.
 
 ## CLI
 

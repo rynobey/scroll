@@ -1,14 +1,24 @@
 # Fine-blocks image rendering
 
-scroll's default image rendering uses Unicode block-element +
-sextant glyphs, giving 12 sub-pixels per cell on any terminal that
-ships those fonts. **Fine-blocks** is a higher-resolution mode that
-uses a custom font containing 32,768 glyphs covering every pattern
-of a 3×5 sub-pixel grid (15 sub-pixels per cell, ~2× octant). The
-font ships nothing magical — it's just block-rendering glyphs at
-finer subdivision than the Unicode standard provides — but it
-unlocks meaningfully sharper image rendering with no terminal-
-graphics protocol required.
+> **What this is, in one line.** Fine-blocks renders images as a
+> grid of coloured Unicode block characters at finer subdivision
+> than the standard provides. It produces a recognisable
+> low-resolution **impression** of an image — useful for "I want
+> to see the gist of this photo / chart while reading the doc"
+> — but it is not pixel-accurate and is not a substitute for a
+> real terminal-graphics protocol like Kitty / Sixel / iTerm. For
+> pixel-accurate rendering, opt into Kitty (experimental) via
+> `SCROLL_IMG_PROTO=kitty,fineblocks,blocks`.
+
+scroll's default image-impression path uses Unicode block-element
++ sextant glyphs, giving 12 sub-pixels per cell on any terminal
+that ships those fonts. **Fine-blocks** is a higher-resolution
+variant of the same approach: a custom font containing 32,768
+glyphs covering every pattern of a 3×5 sub-pixel grid (15
+sub-pixels per cell, ~2× octant). The font ships nothing magical
+— it's just block-rendering glyphs at finer subdivision than the
+Unicode standard provides — and it unlocks meaningfully sharper
+image *impressions* with no terminal-graphics protocol required.
 
 ## Tradeoffs
 

@@ -1,11 +1,22 @@
-// Package imgproto detects terminal-graphics support, measures image
-// files, and builds the escape sequence needed to render an image at
-// a specific cell size.
+// Package imgproto picks how to draw images at a given cell size.
+//
+// Two categories of "rendering" exist here, with very different
+// fidelity:
+//
+//   - Impression rendering (default). The image is approximated as
+//     a grid of coloured Unicode block glyphs, one per cell, with
+//     the best 2-colour fit per cell chosen by k-means on
+//     sub-pixels. Recognisable but visibly blocky; sub-pixel detail
+//     and small text inside an image won't survive. Both
+//     ProtocolBlocks and ProtocolFineBlocks are impression paths.
+//   - Pixel-accurate rendering via a real terminal graphics
+//     protocol. Currently only Kitty (ProtocolKitty) is wired up,
+//     and it's experimental — opt in via
+//     SCROLL_IMG_PROTO=kitty,fineblocks,blocks.
 //
 // Auto-detection picks ProtocolFineBlocks when the patched font is
-// installed, ProtocolBlocks otherwise. ProtocolKitty is currently
-// experimental and only used when SCROLL_IMG_PROTO names it
-// explicitly (e.g. SCROLL_IMG_PROTO=kitty,blocks).
+// installed, ProtocolBlocks otherwise. ProtocolKitty is excluded
+// from the auto chain.
 package imgproto
 
 import (
@@ -163,10 +174,7 @@ func kittyEnv() bool {
 	case "WezTerm", "ghostty":
 		return true
 	}
-	if os.Getenv("GHOSTTY_RESOURCES_DIR") != "" {
-		return true
-	}
-	return false
+	return os.Getenv("GHOSTTY_RESOURCES_DIR") != ""
 }
 
 // fineBlocksFontInstalled probes fontconfig to decide whether the
@@ -632,58 +640,6 @@ const (
 // match the patcher's --pua-base default (0x100000).
 const fineBlocksPUABase = 0x100000
 
-// fineBlocksOddOffset is the codepoint offset within PUA for glyphs
-// using the odd-column staggered sub-pixel layout (2+3+2+3+2+3).
-// Even columns use PUA_BASE + canonical_idx; odd columns use
-// PUA_BASE + fineBlocksOddOffset + canonical_idx. This halves the
-// glyph-count budget by storing only CANONICAL patterns (one of
-// each {P, ~P} pair). Encoder swaps fg/bg when it picks an inverse.
-const fineBlocksOddOffset = 0x4000
-
-// Staggered sub-pixel sample positions per cell. 15 centres total,
-// arranged over 6 rows. Even-column cells use 3+2+3+2+3+2 (row 0
-// has 3 centres, row 1 has 2, ...); odd-column cells use
-// 2+3+2+3+2+3 (vertical flip). Each entry is (gx, gy) in a 6×6
-// integer subgrid (sample at grid col gx, grid row gy when the
-// image is resampled to 6*cols × 6*rows). Bit order matches the
-// patcher: left-to-right, top-to-bottom across all 6 rows.
-var staggeredCentresEven = [15][2]int{
-	// row 0: 3 centres at x ∈ {1, 3, 5} of 6 subgrid cols
-	{1, 0}, {3, 0}, {5, 0},
-	// row 1: 2 centres at x ∈ {2, 4}
-	{2, 1}, {4, 1},
-	// row 2: 3
-	{1, 2}, {3, 2}, {5, 2},
-	// row 3: 2
-	{2, 3}, {4, 3},
-	// row 4: 3
-	{1, 4}, {3, 4}, {5, 4},
-	// row 5: 2
-	{2, 5}, {4, 5},
-}
-var staggeredCentresOdd = [15][2]int{
-	// row 0: 2 centres at x ∈ {2, 4}
-	{2, 0}, {4, 0},
-	// row 1: 3 at x ∈ {1, 3, 5}
-	{1, 1}, {3, 1}, {5, 1},
-	// row 2: 2
-	{2, 2}, {4, 2},
-	// row 3: 3
-	{1, 3}, {3, 3}, {5, 3},
-	// row 4: 2
-	{2, 4}, {4, 4},
-	// row 5: 3
-	{1, 5}, {3, 5}, {5, 5},
-}
-
-// fineBlocksSubCols/Rows are the per-cell resample dimensions. 15
-// samples are picked out of the 6×6 grid per cell.
-const (
-	fineBlocksSubCols = 6
-	fineBlocksSubRows = 6
-	fineBlocksNumSubs = 15
-)
-
 // fineBlockLines decodes img's bytes, resamples to a (cols *
 // fineBlocksCols × rows * fineBlocksRows) sub-pixel grid, and uses
 // 2-means clustering on each cell's sub-pixels to find the best
@@ -896,7 +852,6 @@ func fineBlockLines(img *Image, cols, rows int) []string {
 // set, aggregate the log, analyse the histogram.
 var (
 	fbDebugOnce sync.Once
-	fbDebugFile *os.File
 	fbDebugBuf  *bufio.Writer
 	fbDebugMu   sync.Mutex
 	fbDebugOff  bool
@@ -917,7 +872,8 @@ func fbDebugLogPattern(pattern uint32, residual int) {
 			fbDebugOff = true
 			return
 		}
-		fbDebugFile = f
+		// Process holds the fd for its lifetime; OS closes on exit.
+		// Buffer is flushed at the end of each fineBlockLines call.
 		fbDebugBuf = bufio.NewWriter(f)
 	})
 	if fbDebugOff {
@@ -1079,67 +1035,6 @@ func dist2(a, b color.RGBA) int {
 	dcr := dr - dy
 	dcb := db - dy
 	return 4*dy*dy + dcr*dcr + dcb*dcb
-}
-
-// sampleTextColors picks a reasonable (fg, bg) pair from a text
-// bounding box: fg is the darkest pixel in the box, bg is the
-// lightest. Mermaid text is high-contrast so this is a cheap
-// robust heuristic.
-func sampleTextColors(src image.Image, x, y, w, h int) (fg, bg color.RGBA) {
-	maxSum, minSum := -1, 1<<31-1
-	bounds := src.Bounds()
-	for iy := y; iy < y+h; iy++ {
-		if iy < bounds.Min.Y || iy >= bounds.Max.Y {
-			continue
-		}
-		for ix := x; ix < x+w; ix++ {
-			if ix < bounds.Min.X || ix >= bounds.Max.X {
-				continue
-			}
-			r, g, b, _ := src.At(ix, iy).RGBA()
-			r8 := uint8(r >> 8)
-			g8 := uint8(g >> 8)
-			b8 := uint8(b >> 8)
-			s := int(r8) + int(g8) + int(b8)
-			if s > maxSum {
-				maxSum = s
-				bg = color.RGBA{R: r8, G: g8, B: b8, A: 255}
-			}
-			if s < minSum {
-				minSum = s
-				fg = color.RGBA{R: r8, G: g8, B: b8, A: 255}
-			}
-		}
-	}
-	if maxSum < 0 {
-		return color.RGBA{A: 255}, color.RGBA{R: 255, G: 255, B: 255, A: 255}
-	}
-	return fg, bg
-}
-
-// projectWeight returns where p sits on the fg↔bg colour axis as a
-// scalar in [0, 1]: 1 = pure fg, 0 = pure bg, 0.5 = halfway. Used
-// to compare per-sub-pixel actual colours against template density
-// predictions (also in [0,1]). Assumes fg != bg; caller gates.
-func projectWeight(p, fg, bg color.RGBA) float64 {
-	fr := float64(fg.R) - float64(bg.R)
-	fg_ := float64(fg.G) - float64(bg.G)
-	fb := float64(fg.B) - float64(bg.B)
-	pr := float64(p.R) - float64(bg.R)
-	pg := float64(p.G) - float64(bg.G)
-	pb := float64(p.B) - float64(bg.B)
-	denom := fr*fr + fg_*fg_ + fb*fb
-	if denom <= 0 {
-		return 0
-	}
-	t := (pr*fr + pg*fg_ + pb*fb) / denom
-	if t < 0 {
-		return 0
-	}
-	if t > 1 {
-		return 1
-	}
-	return t
 }
 
 // wrapTmux wraps an arbitrary terminal escape so tmux's

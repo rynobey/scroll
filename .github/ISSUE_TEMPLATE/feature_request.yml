@@ -1,0 +1,43 @@
+name: Feature request
+description: Suggest a new capability or behaviour change.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Before filing, skim the
+        [roadmap](https://github.com/rynobey/scroll/blob/main/docs/roadmap.md)
+        — the idea may already be tracked.
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem does this solve?
+      description: |
+        Lead with the user-visible outcome you're trying to
+        reach. "I want to do X but can't" is more useful than
+        "scroll should have feature Y".
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What do you have in mind?
+      description: |
+        Sketch the behaviour, CLI flag, config knob, or
+        keybinding. Doesn't have to be final — just enough to
+        discuss.
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: What have you tried as a workaround?
+      description: |
+        Helps us understand whether the gap is fundamental or
+        ergonomic.
+
+  - type: textarea
+    id: extra
+    attributes:
+      label: Anything else?

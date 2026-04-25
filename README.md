@@ -36,11 +36,16 @@ What that looks like in practice:
   `Enter` follows them: relative paths load in-place,
   `#anchor` jumps scroll to the heading, URLs dispatch to
   `xdg-open`. `Ctrl+O` / `Ctrl+I` walk the back/forward stack.
-- **Inline images** via either the standard Unicode block
-  glyphs (works on every truecolor terminal) or a custom
-  PUA-patched font giving 15 sub-pixels per cell —
-  [fine-blocks.md](docs/fine-blocks.md) for the higher-fidelity
-  path.
+- **Inline image *impressions***. Images render as a grid of
+  coloured Unicode block glyphs — enough to recognise the
+  subject (a chart's shape, a photo's composition, a logo's
+  silhouette) but visibly low-resolution. Two paths: the
+  default uses the standard Unicode block + sextant glyphs and
+  works on every truecolor terminal; the optional patched
+  "fine-blocks" font ups the sub-pixel grid to 15 per cell.
+  Neither is pixel-accurate; for that you need a real graphics
+  protocol (Kitty / Sixel / iTerm) — Kitty is supported but
+  experimental. See [fine-blocks.md](docs/fine-blocks.md).
 - **Mermaid diagrams as Unicode box-drawing**, via the
   [termaid](https://github.com/fasouto/termaid) CLI. No
   Chromium dependency, no PNG round-trip, text labels stay as
@@ -63,7 +68,7 @@ What that looks like in practice:
 
 ## Install
 
-Needs Go 1.25+.
+Needs Go 1.25.9+.
 
 **Latest from source:**
 
@@ -135,8 +140,8 @@ Common keybindings (full list under `?` in the viewer):
 | Heading-tree folding            | ✓ |   |   |
 | Link nav with back/forward      | ✓ |   |   |
 | GFM tables (per-cell wrap)      | ✓ |   | ✓ |
-| Inline images (Kitty / iTerm)   | (experimental) |   | ✓ |
-| Inline images (any truecolor)   | ✓ |   |   |
+| Image impressions on any terminal (block-glyph approximation) | ✓ |   |   |
+| Pixel-accurate inline images (Kitty / iTerm protocol) | (experimental, Kitty only) |   | ✓ |
 | Mermaid → terminal art          | ✓ (termaid) |   |   |
 | Syntax-highlighted code blocks  | ✓ | ✓ | ✓ |
 | Configurable themes (TOML)      | ✓ | ✓ |   |
@@ -149,33 +154,46 @@ Common keybindings (full list under `?` in the viewer):
 
 Put a TOML config at `~/.config/scroll/config.toml` (or pass
 `--config PATH`). Every field is optional — the built-in theme
-fills in anything you don't set. To get a starter config that
-shows every knob:
+fills in anything you don't set.
 
-```sh
-scroll --print-theme > ~/.config/scroll/config.toml
-```
+Two starting points:
+
+- [`examples/config.toml.example`](examples/config.toml.example) —
+  a curated copy-and-tweak file with every knob present.
+- `scroll --print-theme > ~/.config/scroll/config.toml` —
+  dumps the fully resolved theme as TOML; useful when you want
+  to tweak from defaults without comments in the way.
 
 Switch built-in themes with `--theme default|compact|minimal`.
-For details, see the **Configuration** section in
-[`docs/design.md`](docs/design.md).
+
+The schema, the template DSL, worked examples, and a recipe
+book live in [`docs/configuration.md`](docs/configuration.md).
 
 ## Inline images
 
-scroll auto-detects the best image-rendering path on the
+> **What "image rendering" means here.** scroll's default
+> rendering paths approximate an image as a grid of coloured
+> Unicode block characters. The result is a *recognisable
+> impression* — you can tell what the picture is of and follow
+> the gist — but it's not pixel-accurate; sub-pixel detail and
+> small text in images won't survive the round-trip. Real
+> graphics-protocol rendering needs Kitty / Sixel / iTerm; only
+> Kitty is wired in today and is **experimental**.
+
+scroll auto-detects the best impression-rendering path on the
 current terminal:
 
 1. **FineBlocks** — 3×5 sub-pixel grid via a custom PUA-patched
-   font. Highest fidelity. Requires installing one font; see
-   [`docs/fine-blocks.md`](docs/fine-blocks.md).
+   font. The highest-fidelity *impression* path. Requires
+   installing one font; see [`docs/fine-blocks.md`](docs/fine-blocks.md).
 2. **Blocks** — Unicode quadrant + sextant glyphs with
    truecolor SGR. Works on every modern terminal. Default when
    the patched font isn't installed.
 3. **None** — text placeholder (`[image: alt]`) when truecolor
    isn't available.
 
-The Kitty graphics protocol is supported but currently
-**experimental** — not on the auto-detect chain. Opt in with
+For pixel-accurate rendering on Kitty / WezTerm / Ghostty, opt
+into the experimental Kitty path with
 `SCROLL_IMG_PROTO=kitty,fineblocks,blocks`.
 
 <!-- TODO: screenshot at docs/screenshots/fineblocks-photo.png. -->
@@ -195,11 +213,38 @@ syntax-highlighted source.
 
 ## Neovim integration
 
-[`nvim/`](nvim/) ships `scroll.nvim`: a floating-window markdown
-preview that runs `scroll` in a real PTY so the interactive
-viewer (link nav, search, folds, multi-column) works inside
-neovim. Saving the buffer auto-refreshes the preview. See
-[`nvim/README.md`](nvim/README.md) for install instructions.
+[`nvim/`](nvim/) ships `scroll.nvim`: a floating-window
+markdown preview that runs `scroll` in a real PTY so the
+interactive viewer (link nav, search, folds, multi-column)
+works inside neovim. Saving the buffer auto-refreshes the
+preview.
+
+The plugin lives inside this repo under `nvim/` rather than
+at the root, so plugin managers can't auto-install it via
+the github short-form. Clone the repo somewhere stable, then
+point your plugin manager at the `nvim/` subdirectory:
+
+```sh
+git clone https://github.com/rynobey/scroll ~/.local/share/scroll-source
+```
+
+```lua
+-- lazy.nvim
+{
+    dir = vim.fn.expand("~/.local/share/scroll-source/nvim"),
+    name = "scroll.nvim",
+    config = function()
+        require("scroll").setup({})
+        vim.keymap.set("n", "<leader>mp", function()
+            require("scroll").preview()
+        end, { desc = "Markdown preview (scroll)" })
+    end,
+}
+```
+
+See [`nvim/README.md`](nvim/README.md) for the configuration
+schema, behaviour notes, and the in-tree-vs-separate-repo
+plan.
 
 ## Troubleshooting
 
@@ -235,12 +280,20 @@ or set `columns = 1` to force single-column.
 
 ## Documentation
 
+- [`docs/cheatsheet.md`](docs/cheatsheet.md) — one-page quick
+  reference: CLI flags, keybindings, DSL tokens, env vars.
 - [`docs/`](docs/) — architecture, configuration knobs,
   keybindings, image-rendering details, and the pending-work
   roadmap. Start at [`docs/README.md`](docs/README.md) for an
   index.
 - [`CHANGELOG.md`](CHANGELOG.md) — version history.
+- [`CONTRIBUTING.md`](CONTRIBUTING.md) — how to build, test,
+  and submit changes.
+- [`SECURITY.md`](SECURITY.md) — how to report vulnerabilities
+  privately.
 
 ## License
 
-[MIT](LICENSE).
+[MIT](LICENSE). Each release archive bundles a `third_party/`
+directory containing the licence file from every Go module
+scroll's binary links against.

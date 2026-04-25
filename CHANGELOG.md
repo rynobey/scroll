@@ -116,6 +116,9 @@ description of what scroll ships today.
 
 #### Build and CI
 
+- **Minimum Go: 1.25.9.** Bumped from 1.25.3 to pick up
+  stdlib security fixes flagged by govulncheck (crypto/x509,
+  crypto/tls, net/url, os).
 - Makefile targets: `build`, `test`, `release`, `clean`.
   `make release` cross-compiles linux + darwin (amd64 + arm64).
 - GitHub Actions workflow `pr.yml`: `go vet`, `staticcheck`,

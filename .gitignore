@@ -1,4 +1,5 @@
 /scroll
 /bin/
+/third_party/
 *.test
 *.out

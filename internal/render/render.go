@@ -686,14 +686,8 @@ func (r *renderer) renderListItemContinuation(n *ast.Paragraph) {
 // isCheckedTask reports whether a list item's lead block starts with
 // a GFM TaskCheckBox whose IsChecked is true.
 func isCheckedTask(lead ast.Node) bool {
-	for c := lead.FirstChild(); c != nil; c = c.NextSibling() {
-		if tb, ok := c.(*extast.TaskCheckBox); ok {
-			return tb.IsChecked
-		}
-		// Anything else means no checkbox at the head.
-		return false
-	}
-	return false
+	tb, ok := lead.FirstChild().(*extast.TaskCheckBox)
+	return ok && tb.IsChecked
 }
 
 // tokensWidth sums the rune-widths of a token slice.

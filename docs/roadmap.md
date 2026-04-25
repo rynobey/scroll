@@ -11,68 +11,39 @@ For what's *shipped*, see [design.md](design.md).
 Concrete steps to take the repo from "imported" to
 "ready to show people":
 
-- **Rewrite `README.md` from stub to real.** Add screenshots
-  (static output + interactive viewer + fine-blocks image render),
-  a feature table vs `glow` / `bat`, a short intro that explains
-  the viewer's novelties (multi-column reading, live reload,
-  image rendering via fineblocks), troubleshooting section.
+- **README screenshots.** The README's three `<!-- TODO -->`
+  markers point at `docs/screenshots/{hero,multi-column,fineblocks-photo}.png`.
+  Capture and drop them in (the docs/screenshots/README.md
+  has capture suggestions).
 - **Clean `testdata/`.** Current footprint ~600K; audit for
   fixtures that aren't load-bearing for any test and remove.
-- **Review `internal/` scope.** Everything that powers the viewer
-  is under `internal/`, which blocks downstream library use.
-  Decide whether to promote a small `pkg/render` (or similar)
-  public API for embedding scroll into other tools, or keep
-  everything internal and punt library use to v1.0.
-- **CI.** GitHub Actions for `go test ./...`, `go vet`,
-  `staticcheck` (or `golangci-lint`), on push/PR to `main`.
-- **Release automation.** Either GoReleaser (`.goreleaser.yaml`
-  producing linux amd64/arm64 + darwin + windows), or a
-  hand-rolled release workflow driven by `make release` plus
-  tag-triggered artifact upload. The current `Makefile` only
-  cross-compiles linux.
-- **Third-party license notices in release artifacts.** All 26
-  Go module dependencies are MIT (21) or BSD-3-Clause (5) — both
-  require preserving their copyright notice and disclaimer in
-  any redistribution. Generate `THIRD_PARTY_LICENSES.md` (e.g.
-  via `go-licenses save ./... --save_path ./third_party` or
-  equivalent) and bundle it with every release artifact. Wire
-  into the release workflow so the file stays in sync with
-  `go.mod`. GoReleaser has a `--clean` + archive-files hook
-  that can pick it up automatically.
+- **GoReleaser (optional).** The current `release.yml` is a
+  hand-rolled cross-compile + archive flow that works for
+  linux/darwin amd64+arm64. If we want windows builds, signed
+  binaries, package-manager publishing (Homebrew tap, AUR,
+  Scoop), `goreleaser` is the canonical replacement. Defer
+  unless one of those becomes a real ask.
 - **Install docs.** Verify `go install
   github.com/rynobey/scroll@latest` works once pushed. Add a
   pre-built-binary path (curl installer or release download
   instructions).
-- **Config docs.** Ship a commented `config.toml.example` with
-  every theme knob the viewer understands. Today `--print-theme`
-  gives you the effective theme, but there's no reference doc.
-- **First tag.** Cut `v0.1.0`. The `CHANGELOG.md` entry is
-  already populated under `[Unreleased]` — release-day workflow
-  is rename to `[0.1.0] - <date>`, add a fresh empty
-  `[Unreleased]`, fix the reference links, push, then `git tag
-  v0.1.0 && git push --tags` (the release workflow takes it
-  from there).
-- **`CONTRIBUTING.md` + issue/PR templates.** Lightweight —
-  what tests to run, how to reproduce a fineblocks font issue,
-  the preferred commit-message shape.
-- **Fineblocks script docs.** The Python / shell scripts in
-  `scripts/` (`font-patcher.py`,
-  `fineblocks-termux-diagnostic.sh`) have no top-level README
-  explaining the workflow: which to run first, what outputs go
-  where, what `fontforge` / Python versions they need.
-- **`SECURITY.md`.** Short — "report issues to X, we'll respond
-  within N days".
-- **nvim plugin polish.** Add a `CHANGELOG.md` for the nvim
-  plugin; publish lazy.nvim install instructions in the repo
-  README too. Decide whether the plugin lives in-tree forever or
-  eventually splits to `rynobey/scroll.nvim`.
+- **First tag.** Cut `v0.1.0`. CHANGELOG entry is already
+  populated under `[Unreleased]`. Full pre-flight + tag +
+  post-tag checklist in [`docs/releasing.md`](releasing.md).
+- **Maybe split the nvim plugin to its own repo.** Decision
+  for v0.1.0 was **in-tree**, with the install awkwardness
+  (manual clone + lazy.nvim `dir = …`) documented in
+  [`nvim/README.md`](../nvim/README.md). Revisit if usage picks
+  up enough that the install friction matters; splitting to
+  `rynobey/scroll.nvim` is ~half a day of work.
 - **Upstream licence nit: `mattn/go-localereader`.** The module
   (indirect dep via bubbletea) declares MIT in its `README.md`
-  but ships no committed `LICENSE` file, so the notice we'd
-  include in `THIRD_PARTY_LICENSES.md` has to cite the README
-  rather than a canonical file. Compatible with MIT either way;
-  file an upstream issue / PR adding a `LICENSE` file so the
-  generator tooling can pick it up cleanly.
+  but ships no committed `LICENSE` file. Currently a non-issue
+  for scroll because the package only compiles on Windows and
+  we don't ship Windows builds — `go-licenses` skips it. If
+  Windows ever becomes a release target, we'd hit it; worth
+  filing an upstream PR adding a `LICENSE` file as defensive
+  hygiene either way.
 
 ## Big-bet features (own scope)
 
@@ -97,10 +68,6 @@ Concrete steps to take the repo from "imported" to
   workflows — grep across a directory of markdown files, fuzzy
   pick the result. Out of scope for v1 but natural extension
   once within-doc search is battle-tested.
-
-- **Public library API.** Promote a small `pkg/render` (or
-  similar) out of `internal/` so other tools can embed scroll's
-  renderer. Tied to the "Review `internal/` scope" item above.
 
 ## Fine-blocks enhancements (parked)
 

@@ -1,28 +1,46 @@
 # scroll.nvim
 
-Neovim integration for [scroll](https://github.com/rynobey/scroll), the
-terminal markdown viewer.
+Neovim integration for [scroll](https://github.com/rynobey/scroll),
+the terminal markdown viewer.
 
-Right now it exposes one thing: a floating-window preview that opens
-the current markdown buffer in `scroll` inside a real PTY, so the
-interactive viewer (link navigation, search, folds, column switch)
-works live. Saving the underlying buffer refreshes the preview
+A floating-window preview that opens the current markdown
+buffer in `scroll` inside a real PTY, so the interactive
+viewer (link navigation, search, folds, column switch) works
+live. Saving the underlying buffer refreshes the preview
 automatically — `scroll` watches the file's mtime.
 
 ## Requirements
 
 - Neovim 0.9+
-- `scroll` on `$PATH` (`go install github.com/rynobey/scroll@latest`,
-  or a binary from the releases page)
+- `scroll` on `$PATH`
+  (`go install github.com/rynobey/scroll@latest`, or a binary
+  from the [releases page](https://github.com/rynobey/scroll/releases))
 
 ## Install
 
-With [lazy.nvim](https://github.com/folke/lazy.nvim):
+> The plugin currently lives inside the main `scroll` repo
+> under `nvim/`. Plugin managers expect `lua/` at the cloned
+> repo's root, so auto-install via the github short-form
+> (`"rynobey/scroll"`) won't pick the plugin up. The install
+> recipes below clone the repo manually and point your plugin
+> manager at the `nvim/` subdirectory. A future v0.2+ may
+> split the plugin to its own `rynobey/scroll.nvim` repo for
+> cleaner install — see [Future](#future) below.
+
+### lazy.nvim (manual clone, then `dir =`)
+
+Clone the repo somewhere stable:
+
+```sh
+git clone https://github.com/rynobey/scroll ~/.local/share/scroll-source
+```
+
+Point lazy.nvim at the `nvim/` subdirectory:
 
 ```lua
 {
-    "rynobey/scroll",
-    -- The plugin lives in the `nvim/` subdir of the scroll repo.
+    dir = vim.fn.expand("~/.local/share/scroll-source/nvim"),
+    name = "scroll.nvim",
     config = function()
         require("scroll").setup({
             preview = {
@@ -39,7 +57,15 @@ With [lazy.nvim](https://github.com/folke/lazy.nvim):
 }
 ```
 
-Without a plugin manager, prepend `nvim/` to `runtimepath`:
+`dir` makes lazy.nvim treat the local path as a managed plugin
+without trying to clone it itself.
+
+### packer.nvim or any manager that supports `rtp = ...`
+
+Same idea — clone manually, then add the subdir to the
+runtimepath.
+
+### Without a plugin manager
 
 ```lua
 vim.opt.rtp:prepend("/path/to/scroll/nvim")
@@ -67,10 +93,33 @@ reads as a separate overlay).
 
 ## Behaviour notes
 
-- Mouse is disabled for the duration of the float so keystrokes land
-  in scroll's terminal rather than dropping nvim into visual mode.
-- Inside `tmux`, `allow-passthrough` is enabled for the lifetime of
-  the preview so scroll's Kitty image-protocol escapes reach the
-  outer terminal, then restored on close.
+- Mouse is disabled for the duration of the float so
+  keystrokes land in scroll's terminal rather than dropping
+  nvim into visual mode.
+- Inside `tmux`, `allow-passthrough` is enabled for the
+  lifetime of the preview so scroll's Kitty image-protocol
+  escapes reach the outer terminal, then restored on close.
 - Re-entering the float via focus/window change automatically
   returns to terminal-mode so keys like `q` quit scroll.
+
+## Future
+
+The "in-tree vs separate repo" question is open. In-tree wins
+on coupling — the plugin and the binary are versioned and
+released together. Separate repo wins on ergonomics — install
+becomes a one-liner with any plugin manager.
+
+Decision for v0.1.0: **in-tree**. The plugin is small (~150
+lines of Lua), ships behind one keybinding, and has zero
+external Lua dependencies. The install awkwardness is
+documented above. If usage picks up enough for the install
+friction to matter, splitting to `rynobey/scroll.nvim` is
+roughly a half-day of work (move files, mirror the CHANGELOG,
+add a `go install` reference for the binary).
+
+## Changelog
+
+See [`CHANGELOG.md`](CHANGELOG.md) for the plugin-specific
+version history. The main `scroll` binary's changelog is in
+[`../CHANGELOG.md`](../CHANGELOG.md); the plugin's lock-step
+matches the binary's tags.
