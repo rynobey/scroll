@@ -116,7 +116,7 @@ Body (only when the change isn't self-evident):
   linear).
 - One concern per PR. If your change naturally splits into
   "refactor" + "feature", land them as two PRs.
-- Wait for the `pr.yml` workflow to go green before requesting
+- Wait for the `ci.yml` workflow to go green before requesting
   review. If it's red, fix it locally — don't push fixes one
   at a time hoping CI eventually agrees.
 - Update [`docs/`](docs/) and the [`CHANGELOG.md`](CHANGELOG.md)

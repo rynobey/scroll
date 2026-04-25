@@ -1,6 +1,6 @@
 # scroll
 
-[![PR](https://github.com/rynobey/scroll/actions/workflows/pr.yml/badge.svg?branch=main)](https://github.com/rynobey/scroll/actions/workflows/pr.yml)
+[![ci (main)](https://github.com/rynobey/scroll/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/rynobey/scroll/actions/workflows/ci.yml?query=branch%3Amain)
 [![Go Reference](https://pkg.go.dev/badge/github.com/rynobey/scroll.svg)](https://pkg.go.dev/github.com/rynobey/scroll)
 [![Latest release](https://img.shields.io/github/v/release/rynobey/scroll?sort=semver)](https://github.com/rynobey/scroll/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
@@ -18,51 +18,25 @@ docs/screenshots/README.md for capture suggestions. -->
 
 ## Why scroll?
 
-Most terminal markdown tools are good at one thing: `glow` is a
-nice viewer but light on tables and navigation; `mdcat` does
-excellent inline images but is static-only; `bat` is really a
-code viewer that happens to recognise markdown. scroll's bet is
-that **reading long-form docs in a terminal is its own
-workflow** — and the things that matter for that workflow are
-real navigation, decent tables, working images, and a layout
-that doesn't waste horizontal space on wide screens.
+Built for **reading long-form docs in a terminal**, with the
+things that workflow needs:
 
-What that looks like in practice:
+- **Multi-column "newspaper" layout** on wide terminals.
+- **Real link navigation** — `Tab` to cycle, `Enter` to follow,
+  `Ctrl+O` / `Ctrl+I` for back/forward.
+- **HJKL heading-tree navigation**, jump-to-heading picker,
+  fuzzy file picker, RE2-regex search, heading-tree folding.
+- **Inline image *impressions*** — coloured Unicode block
+  glyphs that read as a recognisable thumbnail without needing
+  a graphics protocol. Pixel-accurate Kitty rendering is
+  available as an experimental opt-in.
+- **Mermaid diagrams as Unicode box-drawing** via
+  [termaid](https://github.com/fasouto/termaid).
+- **Live reload, per-file scroll-position memory, TOML themes**
+  with a template DSL for custom decoration.
 
-- **Multi-column "newspaper" layout** when the terminal is wide
-  enough — set `columns = 2` (or 3) and the doc paginates into
-  column-aligned pages, like reading a paper.
-- **Real link navigation.** `Tab` cycles between links,
-  `Enter` follows them: relative paths load in-place,
-  `#anchor` jumps scroll to the heading, URLs dispatch to
-  `xdg-open`. `Ctrl+O` / `Ctrl+I` walk the back/forward stack.
-- **Inline image *impressions***. Images render as a grid of
-  coloured Unicode block glyphs — enough to recognise the
-  subject (a chart's shape, a photo's composition, a logo's
-  silhouette) but visibly low-resolution. Two paths: the
-  default uses the standard Unicode block + sextant glyphs and
-  works on every truecolor terminal; the optional patched
-  "fine-blocks" font ups the sub-pixel grid to 15 per cell.
-  Neither is pixel-accurate; for that you need a real graphics
-  protocol (Kitty / Sixel / iTerm) — Kitty is supported but
-  experimental. See [fine-blocks.md](docs/fine-blocks.md).
-- **Mermaid diagrams as Unicode box-drawing**, via the
-  [termaid](https://github.com/fasouto/termaid) CLI. No
-  Chromium dependency, no PNG round-trip, text labels stay as
-  real text.
-- **Within-doc search** (`/pattern`, RE2 regex with literal
-  fallback), **heading-tree folding** (`za`/`zM`/`zR`),
-  **jump-to-heading picker** (`Space`), **heading-level
-  navigation** (`]]`/`[[`/`]m`/`[M`), and a **help overlay** (`?`)
-  that lists every keybinding in scope.
-- **Live reload.** Edit the file in another window, scroll
-  re-renders within ~500ms — without losing your scroll position.
-- **Per-file scroll position persistence.** Re-opening a file
-  resumes where you left off.
-- **TOML themes.** Structured fields cover layout/colours/spacing
-  for every block type; an optional template DSL lets individual
-  elements decorate their content
-  (e.g. `h1 = "{215}{bold}{text}\n{8}{rule}"`).
+See the [comparison table](#how-does-it-compare) below for how
+this lines up against `glow` and `mdcat`.
 
 <!-- TODO: screenshot at docs/screenshots/multi-column.png. -->
 
