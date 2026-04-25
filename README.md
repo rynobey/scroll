@@ -35,9 +35,6 @@ things that workflow needs:
 - **Live reload, per-file scroll-position memory, TOML themes**
   with a template DSL for custom decoration.
 
-See the [comparison table](#how-does-it-compare) below for how
-this lines up against `glow` and `mdcat`.
-
 <!-- TODO: screenshot at docs/screenshots/multi-column.png. -->
 
 ## Install
@@ -101,28 +98,6 @@ Common keybindings (full list under `?` in the viewer):
 | `za`, `zM`, `zR` | toggle / close-all / open-all folds |
 | `?` | help overlay |
 | `q` | quit |
-
-## How does it compare?
-
-|                                 | scroll | [glow][glow] | [mdcat][mdcat] |
-|---------------------------------|:--:|:--:|:--:|
-| Static render to stdout         | ✓ | ✓ | ✓ |
-| Interactive viewer              | ✓ | ✓ |   |
-| Multi-column reading layout     | ✓ |   |   |
-| Live reload                     | ✓ |   |   |
-| Within-doc search               | ✓ | ✓ |   |
-| Heading-tree folding            | ✓ |   |   |
-| Link nav with back/forward      | ✓ |   |   |
-| GFM tables (per-cell wrap)      | ✓ |   | ✓ |
-| Image impressions on any terminal (block-glyph approximation) | ✓ |   |   |
-| Pixel-accurate inline images (Kitty / iTerm protocol) | (experimental, Kitty only) |   | ✓ |
-| Mermaid → terminal art          | ✓ (termaid) |   |   |
-| Syntax-highlighted code blocks  | ✓ | ✓ | ✓ |
-| Configurable themes (TOML)      | ✓ | ✓ |   |
-| Scroll-position memory per file | ✓ |   |   |
-
-[glow]: https://github.com/charmbracelet/glow
-[mdcat]: https://github.com/swsnr/mdcat
 
 ## Configuration
 

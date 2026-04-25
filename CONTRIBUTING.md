@@ -27,7 +27,6 @@ Optional but recommended:
 
 - `staticcheck` — `go install honnef.co/go/tools/cmd/staticcheck@latest`
 - `govulncheck` — `go install golang.org/x/vuln/cmd/govulncheck@latest`
-- `go-licenses` — `go install github.com/google/go-licenses@latest`
 - `termaid` — for testing mermaid rendering:
   `go install github.com/fasouto/termaid@latest`
 

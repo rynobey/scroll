@@ -46,10 +46,11 @@ broken state.
 - [ ] `go test -race -count=1 ./...` passes.
 - [ ] `make release` succeeds locally — proves all four
       cross-targets actually compile from the current tree.
-- [ ] `make licenses` succeeds locally — proves go-licenses can
-      still resolve every module's license file. (Run separately
-      from `make release` so the failure mode is obvious if a
-      newly-added dep ships without a recognised license.)
+- [ ] `make licenses` succeeds locally — proves every module
+      ships a discoverable LICENSE / COPYING file in its module
+      cache directory. Run separately from `make release` so
+      the failure mode (`WARN: no license file found for X`)
+      is obvious if a newly-added dep ships without one.
 
 ### Smoke tests
 
@@ -96,7 +97,7 @@ The convention is documented in
 - [ ] `git push origin vX.Y.Z`.
 - [ ] Watch the `release.yml` workflow on the
       [Actions tab](https://github.com/rynobey/scroll/actions/workflows/release.yml).
-      It should: generate `third_party/` via `go-licenses`,
+      It should: generate `third_party/` via `make licenses`,
       cross-compile four binaries, package each as
       `scroll-vX.Y.Z-<os>-<arch>.tar.gz` (containing the
       binary, `LICENSE`, `README.md`, and the `third_party/`

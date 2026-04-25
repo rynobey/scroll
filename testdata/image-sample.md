@@ -16,9 +16,8 @@ If you're inside tmux, you also need
 set -g allow-passthrough on
 ```
 
-in `~/.config/tmux/tmux.conf` (or wherever your sesh tmux config
-lives). Without it tmux silently swallows the escape and the image
-area shows as a blank gap.
+in `~/.config/tmux/tmux.conf`. Without it tmux silently
+swallows the escape and the image area shows as a blank gap.
 
 ## 1. Wide landscape (800×200)
 
