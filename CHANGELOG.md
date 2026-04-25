@@ -12,9 +12,9 @@ it. Update the reference links at the bottom.
 
 ## [Unreleased]
 
-Everything below is queued for v0.1.0 — the first public
-release. Until the tag is cut, this section is the canonical
-description of what scroll ships today.
+## [0.1.0] - 2026-04-25
+
+First public release.
 
 ### Added
 
@@ -137,3 +137,4 @@ description of what scroll ships today.
   `github-actions`.
 
 [Unreleased]: https://github.com/rynobey/scroll/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/rynobey/scroll/releases/tag/v0.1.0

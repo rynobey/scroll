@@ -9,6 +9,10 @@ This file records changes to the plugin's Lua surface only.
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-04-25
+
+First public release. Versioned in lock-step with the binary.
+
 ### Added
 
 - Floating-window markdown preview (`require('scroll').preview()`)
@@ -25,3 +29,4 @@ This file records changes to the plugin's Lua surface only.
   scroll config path via `setup({ preview = { ... } })`.
 
 [Unreleased]: https://github.com/rynobey/scroll/commits/main/nvim
+[0.1.0]: https://github.com/rynobey/scroll/releases/tag/v0.1.0
