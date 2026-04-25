@@ -121,7 +121,7 @@ description of what scroll ships today.
   crypto/tls, net/url, os).
 - Makefile targets: `build`, `test`, `release`, `clean`.
   `make release` cross-compiles linux + darwin (amd64 + arm64).
-- GitHub Actions workflow `pr.yml`: `go vet`, `staticcheck`,
+- GitHub Actions workflow `ci.yml`: `go vet`, `staticcheck`,
   `govulncheck`, `go test -race`, `go build` on every PR and
   push to `main`.
 - GitHub Actions workflow `release.yml`: tag-triggered

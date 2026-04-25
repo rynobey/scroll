@@ -34,8 +34,8 @@ broken state.
 - [ ] Working tree clean. `git status` is empty.
 - [ ] Up-to-date with the remote. `git fetch && git status -uno`
       reports "Your branch is up to date with 'origin/main'".
-- [ ] The latest `pr.yml` run on `main` is green
-      ([Actions tab](https://github.com/rynobey/scroll/actions/workflows/pr.yml)).
+- [ ] The latest `ci.yml` run on `main` is green
+      ([Actions tab](https://github.com/rynobey/scroll/actions/workflows/ci.yml)).
 
 ### Local quality gates
 
@@ -85,7 +85,7 @@ The convention is documented in
 
 - [ ] `git add CHANGELOG.md && git commit -m "release: vX.Y.Z"`.
 - [ ] `git push origin main`.
-- [ ] Wait for `pr.yml` to go green on the push commit.
+- [ ] Wait for `ci.yml` to go green on the push commit.
       **Don't tag if the workflow's still running or red** —
       a tagged release built from a broken commit is much
       worse than a delayed release.
