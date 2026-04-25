@@ -1,0 +1,8 @@
+# Scroll theme used when the nvim `<leader>mp` floating terminal
+# launches scroll. Overrides only the status-bar colour so the
+# preview reads as a distinct sesh-branded overlay — everything
+# else inherits scroll's defaults.
+
+[status_bar]
+color = "0"        # black text
+background = "215" # orange bg (sesh accent, matches popup border)

@@ -1,0 +1,9 @@
+# Two columns side by side. Each column caps at 70 cols. Needs a
+# terminal at least ~150 cols wide to kick in; narrower terminals
+# gracefully fall back to a single column.
+
+max_width = 70
+side_margin = 4
+columns = 2
+column_gutter = 6
+line_spacing = 1

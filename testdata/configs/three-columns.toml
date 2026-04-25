@@ -1,0 +1,9 @@
+# Three columns on ultra-wide terminals. Needs ~200+ cols to render
+# cleanly. Falls back to fewer columns when the terminal is too
+# narrow to give each one at least 20 readable cols.
+
+max_width = 60
+side_margin = 2
+columns = 3
+column_gutter = 4
+line_spacing = 1

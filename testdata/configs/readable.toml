@@ -1,0 +1,6 @@
+# Single column, capped at 80 cols for readability. Small side margin.
+# Good for narrow-to-medium terminals.
+
+max_width = 80
+side_margin = 4
+line_spacing = 1
