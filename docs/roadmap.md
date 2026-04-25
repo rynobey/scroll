@@ -51,11 +51,11 @@ Concrete steps to take the repo from "imported" to
 - **`CONTRIBUTING.md` + issue/PR templates.** Lightweight —
   what tests to run, how to reproduce a fineblocks font issue,
   the preferred commit-message shape.
-- **Fineblocks script docs.** The Python scripts in `scripts/`
-  (`font-patcher.py`, `v2-patcher.py`, `v2-shape-vocab.py`,
+- **Fineblocks script docs.** The Python / shell scripts in
+  `scripts/` (`font-patcher.py`,
   `fineblocks-termux-diagnostic.sh`) have no top-level README
-  explaining the workflow: which script to run first, what
-  outputs go where, what `fontforge`/Python version they need.
+  explaining the workflow: which to run first, what outputs go
+  where, what `fontforge` / Python versions they need.
 - **`SECURITY.md`.** Short — "report issues to X, we'll respond
   within N days".
 - **nvim plugin polish.** Add a `CHANGELOG.md` for the nvim
@@ -124,19 +124,23 @@ Concrete steps to take the repo from "imported" to
   resolution. Trivial implementation — a multiplier in
   `CellsFor` and parsing in `tryRenderBlockImage`.
 
-- **In-canvas OCR-style text matching for non-mermaid images.**
-  For each image cell, template-match against a pre-rendered
+- **In-canvas OCR-style text matching for screenshots.** For
+  each image cell, template-match against a pre-rendered
   library of ASCII glyphs from the patched font at cell pixel
   size; if similarity > threshold, emit the matched character
   with fg=ink_mean / bg=bg_mean instead of a 3×5 PUA glyph.
   Screenshots-with-text would render as actual sharp text
-  rather than block-pixels. Distinct from the tesseract-overlay
-  path already shipped for mermaid — this one is font-template
-  matching with no external dependency. Useless / actively bad
-  for natural photos. ~300 lines + library of ~95 ASCII
-  templates. Gate behind `SCROLL_FINEBLOCKS_TEXT=1` or a
-  content-aware heuristic ("is this cell two-tone with sharp
-  edges?").
+  rather than block-pixels. Pure font-template matching, no
+  external dependency. Useless / actively bad for natural
+  photos. ~300 lines + library of ~95 ASCII templates. Gate
+  behind `SCROLL_FINEBLOCKS_TEXT=1` or a content-aware
+  heuristic ("is this cell two-tone with sharp edges?"). A
+  previous tesseract-overlay path on mmdc-rendered mermaid PNGs
+  was tried and removed — see [experiments.md](experiments.md);
+  the lesson there was that OCR accuracy at typical render
+  scales wasn't worth the dependency cost. Font-template
+  matching avoids that failure mode by working on a closed
+  glyph set.
 
 ## Image rendering
 

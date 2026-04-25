@@ -4,9 +4,8 @@
 // directly in the canvas — no Chromium dependency, no PNG
 // round-trip, text labels stay as real text (fully legible).
 //
-// Used as the default mermaid renderer when available, falling
-// back to mmdc (PNG via Chromium) when termaid is missing or
-// explicitly disabled.
+// When termaid isn't installed (or fails), mermaid blocks fall
+// through to syntax-highlighted code-block rendering.
 package render
 
 import (
@@ -63,8 +62,7 @@ func termaidRender(src string, width int) ([]string, error) {
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
-		mermaidDebug("termaid failed: %v\n%s", err, stderr.String())
-		return nil, fmt.Errorf("termaid: %w", err)
+		return nil, fmt.Errorf("termaid: %w: %s", err, strings.TrimSpace(stderr.String()))
 	}
 	out := stdout.String()
 	if out == "" {
@@ -95,17 +93,4 @@ func preprocessMermaidForTermaid(src string) string {
 		src = strings.ReplaceAll(src, r.from, r.to)
 	}
 	return src
-}
-
-// mermaidEngine returns the preferred engine based on the env var
-// SCROLL_MERMAID_ENGINE. "auto" (or unset) prefers termaid if
-// available, falling back to mmdc. Values "termaid" / "mmdc"
-// force a specific engine.
-func mermaidEngine() string {
-	v := strings.ToLower(strings.TrimSpace(os.Getenv("SCROLL_MERMAID_ENGINE")))
-	switch v {
-	case "termaid", "mmdc":
-		return v
-	}
-	return "auto"
 }

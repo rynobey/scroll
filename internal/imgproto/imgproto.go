@@ -1,8 +1,11 @@
 // Package imgproto detects terminal-graphics support, measures image
 // files, and builds the escape sequence needed to render an image at
-// a specific cell size. Kitty's protocol is the only one supported
-// for now (covers Kitty, WezTerm, Ghostty, foot); other terminals
-// fall back to the textual placeholder in the renderer.
+// a specific cell size.
+//
+// Auto-detection picks ProtocolFineBlocks when the patched font is
+// installed, ProtocolBlocks otherwise. ProtocolKitty is currently
+// experimental and only used when SCROLL_IMG_PROTO names it
+// explicitly (e.g. SCROLL_IMG_PROTO=kitty,blocks).
 package imgproto
 
 import (
@@ -13,11 +16,9 @@ import (
 	"fmt"
 	"image"
 	"image/color"
-	"math/bits"
 	_ "image/gif"  // register decoder for header reads
 	_ "image/jpeg" // register decoder for header reads
 	_ "image/png"  // register decoder for header reads
-	"math"
 	"net/http"
 	"os"
 	"os/exec"
@@ -35,6 +36,10 @@ type Protocol int
 
 const (
 	ProtocolNone Protocol = iota
+	// ProtocolKitty uses the Kitty graphics protocol (covers Kitty,
+	// WezTerm, Ghostty). Currently experimental — only selected when
+	// SCROLL_IMG_PROTO explicitly names it; never picked by
+	// auto-detection.
 	ProtocolKitty
 	// ProtocolBlocks is a no-special-support fallback that draws the
 	// image with Unicode quadrant-block characters (▘ ▝ ▖ ▗ ▀ ▄ ▌ ▐
@@ -55,15 +60,6 @@ const (
 	// to ProtocolBlocks if the font isn't installed — codepoints
 	// render as boxes/missing.
 	ProtocolFineBlocks
-	// ProtocolFineBlocksV2 is the phase-1 structural redesign of
-	// fineblocks: a curated ~2,000-glyph vocabulary (1 uniform +
-	// ~1,500 class-1 single-island + ~500 class-2 two-island)
-	// replaces the v1 brute-force 32,768-pattern enumeration. The
-	// encoder runs the same k-means on 3×5 sub-pixels as v1 but
-	// then matches the resulting on/off mask against the v2
-	// vocabulary by Hamming distance (phase 1 D2=a). See
-	// docs/fine-blocks-v2.md for rationale.
-	ProtocolFineBlocksV2
 )
 
 // Detect picks the first supported image-rendering protocol along a
@@ -71,10 +67,12 @@ const (
 // given via SCROLL_IMG_PROTO (e.g. "fineblocks,blocks,none") or the
 // auto-detected default chain:
 //
-//   Kitty (if the terminal advertises it via env) →
 //   FineBlocks (if the scroll-patched font is installed) →
 //   Blocks (if terminal advertises truecolor) →
 //   None.
+//
+// Kitty is intentionally NOT in the auto chain — it's experimental
+// and only runs when SCROLL_IMG_PROTO explicitly names it.
 //
 // A single protocol name (the old behaviour) is still valid — the
 // chain is just a list of one. Unknown tokens in SCROLL_IMG_PROTO
@@ -102,8 +100,6 @@ func detectChain() []Protocol {
 			switch strings.ToLower(strings.TrimSpace(tok)) {
 			case "kitty":
 				out = append(out, ProtocolKitty)
-			case "fineblocksv2", "fbv2", "v2":
-				out = append(out, ProtocolFineBlocksV2)
 			case "fineblocks", "fine":
 				out = append(out, ProtocolFineBlocks)
 			case "blocks", "block", "halfblock", "quadrant":
@@ -117,19 +113,18 @@ func detectChain() []Protocol {
 		}
 	}
 	// Auto chain:
-	//   Kitty (best: native graphics protocol)      — if env advertises support
 	//   FineBlocks (near-native on the block grid)  — if the patched font is installed
 	//   Blocks (always-works truecolor fallback)    — if truecolor
 	//   None                                        — final fallback
 	//
+	// Kitty is experimental and excluded from auto-detection; opt
+	// in via SCROLL_IMG_PROTO=kitty.
+	//
 	// The `supported()` check in Detect gates each candidate on
-	// runtime preconditions (env markers for Kitty, fc-match for
-	// FineBlocks, COLORTERM/TERM for Blocks), so an entry here
-	// that isn't usable is simply skipped.
+	// runtime preconditions (fc-match for FineBlocks, COLORTERM/TERM
+	// for Blocks), so an entry here that isn't usable is simply
+	// skipped.
 	var out []Protocol
-	if kittyEnv() {
-		out = append(out, ProtocolKitty)
-	}
 	out = append(out, ProtocolFineBlocks)
 	if isTruecolor() {
 		out = append(out, ProtocolBlocks)
@@ -151,8 +146,6 @@ func supported(p Protocol) bool {
 		return isTruecolor()
 	case ProtocolFineBlocks:
 		return fineBlocksFontInstalled() && isTruecolor()
-	case ProtocolFineBlocksV2:
-		return fineBlocksV2FontInstalled() && isTruecolor()
 	}
 	return false
 }
@@ -204,39 +197,14 @@ func fineBlocksFontInstalled() bool {
 		}
 		// The patcher names its output "… Scroll" (see
 		// scripts/font-patcher.py --name-suffix). Accept any font
-		// whose family ends in "Scroll" (but NOT "ScrollV2") so
-		// users can patch with a different base font.
+		// whose family ends in "Scroll" so users can patch with a
+		// different base font.
 		name := strings.TrimSpace(string(out))
-		if strings.HasSuffix(name, "Scroll") &&
-			!strings.HasSuffix(name, "ScrollV2") {
+		if strings.HasSuffix(name, "Scroll") {
 			fbFontPresent = true
 		}
 	})
 	return fbFontPresent
-}
-
-// fineBlocksV2FontInstalled probes fontconfig for the v2 patched
-// font. v2 glyphs live at codepoints 0x108100+, so probe 0x108100.
-var (
-	fbV2FontOnce    sync.Once
-	fbV2FontPresent bool
-)
-
-func fineBlocksV2FontInstalled() bool {
-	fbV2FontOnce.Do(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
-		defer cancel()
-		cmd := exec.CommandContext(ctx, "fc-match", ":charset=108100", "family")
-		out, err := cmd.Output()
-		if err != nil {
-			return
-		}
-		name := strings.TrimSpace(string(out))
-		if strings.HasSuffix(name, "ScrollV2") {
-			fbV2FontPresent = true
-		}
-	})
-	return fbV2FontPresent
 }
 
 // isTruecolor reports whether the terminal advertises 24-bit color
@@ -306,30 +274,10 @@ func Load(target, baseDir string) (*Image, error) {
 // canvas. For Kitty, the first row holds the entire escape (which
 // uses C=1 to leave the cursor in place) and subsequent rows are
 // empty — the canvas's row newlines advance the cursor past the
-// image. For blocks, every row contains its own truecolor-styled
-// run of quadrant glyphs. Returns nil if the protocol is unsupported
-// or the image can't be rendered.
+// image. For blocks / fineblocks, every row contains its own
+// truecolor-styled run of glyphs. Returns nil if the protocol is
+// unsupported or the image can't be rendered.
 func Render(img *Image, cols, rows int, proto Protocol) []string {
-	return RenderWithOCR(img, cols, rows, proto, nil)
-}
-
-// OCRBox is a character-range overlay on top of the rendered image.
-// Used for mermaid diagram rendering where tesseract gave us the
-// text positions in source image pixels: we skip the normal image
-// encoding at the cells that correspond to text, emitting literal
-// characters instead so they stay legible.
-type OCRBox struct {
-	Text   string
-	X, Y   int // top-left in source-image pixels
-	W, H   int // width, height in source-image pixels
-}
-
-// RenderWithOCR renders like Render, but overlays recognised text
-// characters on top of the image encoding when ocr is non-empty.
-// Only has effect for ProtocolFineBlocks / ProtocolBlocks — other
-// protocols draw the image as a single blob and can't easily mix in
-// text overlays.
-func RenderWithOCR(img *Image, cols, rows int, proto Protocol, ocr []OCRBox) []string {
 	if img == nil || cols <= 0 || rows <= 0 {
 		return nil
 	}
@@ -339,11 +287,9 @@ func RenderWithOCR(img *Image, cols, rows int, proto Protocol, ocr []OCRBox) []s
 		out[0] = kittyEscape(img.Data, cols, rows)
 		return out
 	case ProtocolBlocks:
-		return quadrantLines(img, cols, rows) // OCR overlay not wired for blocks yet
+		return quadrantLines(img, cols, rows)
 	case ProtocolFineBlocks:
-		return fineBlockLinesWithOCR(img, cols, rows, ocr)
-	case ProtocolFineBlocksV2:
-		return fineBlockV2LinesWithOCR(img, cols, rows, ocr)
+		return fineBlockLines(img, cols, rows)
 	}
 	return nil
 }
@@ -602,8 +548,6 @@ func quadrantLines(img *Image, cols, rows int) []string {
 		b.WriteString("\x1b[0m")
 		out[y] = b.String()
 	}
-	fbDebugFlush()
-	v2DebugFlush()
 	return out
 }
 
@@ -665,81 +609,15 @@ func bestBlock(sub [12]color.RGBA) (glyph string, fg, bg color.RGBA) {
 	return glyph, fg, bg
 }
 
-// fineBlocksGrid is the (cols, rows) of the sub-pixel grid the
-// patched font ships glyphs for. These MUST match the patcher
-// output — they're declared in v2_grid.go (generated by
-// scripts/v2-patcher.py). Only one grid is active at a time;
-// regenerate vocab + patcher + rebuild scroll to switch.
-//
-// NOTE: v1 (fineblocks) implicitly expects 3x5; rendering v1 with
-// a non-3x5 grid will produce wrong glyphs. Only v2 (fineblocksv2)
-// adapts to non-3x5 grids cleanly.
+// fineBlocksCols / fineBlocksRows are the sub-pixel grid the patched
+// font ships glyphs for. Must match scripts/font-patcher.py's
+// --grid argument (default 3x5). The encoder hard-codes 3×5 — a
+// different grid would need a different PUA layout and a matching
+// rebuild of the patched font.
 const (
-	fineBlocksCols = fineBlocksV2Cols
-	fineBlocksRows = fineBlocksV2Rows
+	fineBlocksCols = 3
+	fineBlocksRows = 5
 )
-
-// fineBlocksGradientOffset is the codepoint offset within the
-// fine-blocks PUA range where gradient templates live. Patcher
-// writes 16 gradients at pua_base+0x8000..+0x800F. Encoder picks
-// between the 32,768 binary patterns and the 16 gradient templates
-// based on which reconstructs the source cell more faithfully.
-const fineBlocksGradientOffset = 0x8000
-const fineBlocksNumGradients = 16
-
-// gradientDensity[g][sy*cols+sx] is template g's expected density
-// (0 = bg, 1 = fg) at sub-pixel (sx, sy). Must match the patcher's
-// _build_gradient_set exactly — both iterate the same angles and
-// phases in the same order so codepoint (base+0x8000+idx) maps to
-// density[idx].
-var gradientDensity [fineBlocksNumGradients][fineBlocksCols * fineBlocksRows]float64
-var gradientInitOnce sync.Once
-
-func gradientInit() {
-	gradientInitOnce.Do(func() {
-		const width = 1.0
-		angles := []float64{0, 45, 90, 135}
-		phases := []float64{0.125, 0.375, 0.625, 0.875}
-		idx := 0
-		for _, angleDeg := range angles {
-			rad := angleDeg * math.Pi / 180
-			dx := math.Cos(rad)
-			dy := math.Sin(rad)
-			pmin, pmax := 0.0, 0.0
-			if dx < 0 {
-				pmin += dx
-			} else {
-				pmax += dx
-			}
-			if dy < 0 {
-				pmin += dy
-			} else {
-				pmax += dy
-			}
-			span := pmax - pmin
-			if span <= 0 {
-				span = 1
-			}
-			for _, phase := range phases {
-				for sy := 0; sy < fineBlocksRows; sy++ {
-					for sx := 0; sx < fineBlocksCols; sx++ {
-						nx := (float64(sx) + 0.5) / float64(fineBlocksCols)
-						ny := (float64(sy) + 0.5) / float64(fineBlocksRows)
-						t := (nx*dx + ny*dy - pmin) / span
-						d := 0.5 + (t-phase)/width
-						if d < 0 {
-							d = 0
-						} else if d > 1 {
-							d = 1
-						}
-						gradientDensity[idx][sy*fineBlocksCols+sx] = d
-					}
-				}
-				idx++
-			}
-		}
-	})
-}
 
 // fineBlocksPUABase is the first PUA codepoint the patcher uses.
 // Pattern N maps to fineBlocksPUABase + N for non-trivial patterns
@@ -806,13 +684,6 @@ const (
 	fineBlocksNumSubs = 15
 )
 
-// canonicalInit was a lazy-init of a 2^15-entry lookup table for
-// pattern canonicalisation under fg/bg swap. Never read back —
-// the current v2 path does canonicalisation inline. Removed when
-// we made the grid configurable (a 4x6 grid would need 2^24
-// entries, impractical as a static table).
-func canonicalInit() {}
-
 // fineBlockLines decodes img's bytes, resamples to a (cols *
 // fineBlocksCols × rows * fineBlocksRows) sub-pixel grid, and uses
 // 2-means clustering on each cell's sub-pixels to find the best
@@ -825,342 +696,9 @@ func canonicalInit() {}
 // (gnome-terminal etc.). When the font isn't installed, the PUA
 // codepoints render as missing-glyph boxes.
 func fineBlockLines(img *Image, cols, rows int) []string {
-	return fineBlockLinesWithOCR(img, cols, rows, nil)
-}
-
-// glyphLookup picks the best v2 glyph for a cell and returns the
-// possibly-updated fg/bg colours. The encoder has already run
-// k-means to get pattern/fg/bg; this callback may swap fg↔bg (when
-// matching the canonical-inverse of pattern) or choose a gradient
-// glyph whose perceived intensity curve better fits the sub-pixel
-// colour variation than any binary pattern.
-//
-// Returns: glyph string, and the possibly-modified (fg, bg).
-type glyphLookup func(sub []color.RGBA, pattern uint32,
-	fg, bg color.RGBA) (glyph string, newFg, newBg color.RGBA)
-
-// v1GlyphForPattern is the default (v1) mapping: emit pua_base +
-// pattern. Never swaps, never considers gradients.
-func v1GlyphForPattern(_ []color.RGBA, pattern uint32,
-	fg, bg color.RGBA) (string, color.RGBA, color.RGBA) {
-	return string(rune(fineBlocksPUABase + int(pattern))), fg, bg
-}
-
-// fineBlockV2LinesWithOCR renders with the v2 structural
-// vocabulary.
-func fineBlockV2LinesWithOCR(img *Image, cols, rows int, ocr []OCRBox) []string {
-	return fineBlockLinesWithGlyph(img, cols, rows, ocr, bestV2Glyph)
-}
-
-// v2SoftByMask / v2WSoftByMask / v2ShapeGradByMask index the halo
-// and shape-gradient variants by their parent binary mask. Built
-// once at package init. Used by bestV2Glyph to find variants for
-// a chosen binary shape.
-var v2SoftByMask map[uint32]*FineBlocksV2SoftEntry
-var v2WSoftByMask map[uint32]*FineBlocksV2WSoftEntry
-
-// v2ShapeGradByMask maps a mask to a 4-slot array indexed by
-// Direction (0=L, 1=R, 2=T, 3=B). nil slot = this direction wasn't
-// generated (degenerate single-row/col shape).
-var v2ShapeGradByMask map[uint32]*[4]*FineBlocksV2ShapeGradEntry
-
-func init() {
-	v2SoftByMask = make(map[uint32]*FineBlocksV2SoftEntry,
-		len(FineBlocksV2Soft))
-	for i := range FineBlocksV2Soft {
-		v2SoftByMask[FineBlocksV2Soft[i].Mask] = &FineBlocksV2Soft[i]
-	}
-	v2WSoftByMask = make(map[uint32]*FineBlocksV2WSoftEntry,
-		len(FineBlocksV2WSoft))
-	for i := range FineBlocksV2WSoft {
-		v2WSoftByMask[FineBlocksV2WSoft[i].Mask] = &FineBlocksV2WSoft[i]
-	}
-	v2ShapeGradByMask = make(map[uint32]*[4]*FineBlocksV2ShapeGradEntry)
-	for i := range FineBlocksV2ShapeGrad {
-		e := &FineBlocksV2ShapeGrad[i]
-		arr := v2ShapeGradByMask[e.Mask]
-		if arr == nil {
-			arr = &[4]*FineBlocksV2ShapeGradEntry{}
-			v2ShapeGradByMask[e.Mask] = arr
-		}
-		if e.Direction < 4 {
-			arr[e.Direction] = e
-		}
-	}
-}
-
-// bestV2Glyph emits the glyph for a cell's k-means-produced pattern
-// directly (same as v1: no Hamming search, no approximation).
-// Variants (soft / wsoft / shapegrad) are looked up by the
-// pattern's canonical mask; if they render with lower residual
-// than the binary, they win.
-//
-// v2's font is designed so that every pattern P in [0, 2^bits) has
-// an exact glyph at codepoint V2_BASE + P. This matches v1's
-// behaviour of rendering exactly what k-means produced, while
-// adding v2's variant infrastructure for cells where a halo or
-// gradient fits better.
-func bestV2Glyph(sub []color.RGBA, pattern uint32,
-	fg, bg color.RGBA) (string, color.RGBA, color.RGBA) {
-	const maskAllOn uint32 = (1 << (fineBlocksCols * fineBlocksRows)) - 1
-
-	// Direct emit: codepoint = v2_base + pattern.
-	binaryCP := rune(v2BaseCodepoint + int(pattern))
-
-	// Canonical form of pattern (lower-popcount or lower value on
-	// ties). Variants are keyed by canonical mask because they
-	// don't distinguish fg/bg ordering — a variant with mask M
-	// represents the shape {M on bits = fg, off bits = bg}. So
-	// when our pattern is the non-canonical form (i.e. its inverse
-	// is the canonical), we need to swap fg/bg WHEN rendering a
-	// variant so the variant paints the same visual structure.
-	//
-	// The binary emit path uses codepoint V2_BASE + pattern
-	// directly and must use the ORIGINAL (fg, bg) — the glyph at
-	// that codepoint draws pattern-bits-in-fg. Only when a variant
-	// wins do we need the swap.
-	inv := pattern ^ maskAllOn
-	canonical := pattern
-	variantSwap := false
-	if bits.OnesCount32(inv) < bits.OnesCount32(pattern) {
-		canonical = inv
-		variantSwap = true
-	} else if bits.OnesCount32(inv) == bits.OnesCount32(pattern) && inv < pattern {
-		canonical = inv
-		variantSwap = true
-	}
-
-	// Binary residual: mask-bits = fg, non-mask = bg (NO swap).
-	binResidual := 0
-	for i := 0; i < fineBlocksCols*fineBlocksRows; i++ {
-		var rendered color.RGBA
-		if pattern&(1<<uint(i)) != 0 {
-			rendered = fg
-		} else {
-			rendered = bg
-		}
-		binResidual += dist2(sub[i], rendered)
-	}
-
-	// For variant residuals we may need (bg, fg) if variantSwap is true.
-	varFg, varBg := fg, bg
-	if variantSwap {
-		varFg, varBg = bg, fg
-	}
-
-	bestCP := binaryCP
-	bestRes := binResidual
-	bestBinaryMask := canonical
-	bestSwapped := false
-	altWon := false
-	if soft, ok := v2SoftByMask[bestBinaryMask]; ok {
-		r := gradientResidual(sub, soft.Coverages[:], varFg, varBg)
-		if r < bestRes {
-			bestRes = r
-			bestCP = soft.Codepoint
-			bestSwapped = variantSwap
-			altWon = true
-		}
-	}
-	if wsoft, ok := v2WSoftByMask[bestBinaryMask]; ok {
-		r := gradientResidual(sub, wsoft.Coverages[:], varFg, varBg)
-		if r < bestRes {
-			bestRes = r
-			bestCP = wsoft.Codepoint
-			bestSwapped = variantSwap
-			altWon = true
-		}
-	}
-	if sgrads, ok := v2ShapeGradByMask[bestBinaryMask]; ok {
-		for _, sg := range sgrads {
-			if sg == nil {
-				continue
-			}
-			r := gradientResidual(sub, sg.Coverages[:], varFg, varBg)
-			if r < bestRes {
-				bestRes = r
-				bestCP = sg.Codepoint
-				bestSwapped = variantSwap
-				altWon = true
-			}
-		}
-	}
-	if os.Getenv("SCROLL_V2_DEBUG") != "" {
-		v2DebugCount(bestBinaryMask, binResidual, bestRes, altWon)
-	}
-	// Return (fg, bg) used for rendering. Binary used (fg, bg).
-	// A winning variant used (varFg, varBg) = swapped if needed.
-	if bestSwapped {
-		return string(bestCP), varFg, varBg
-	}
-	return string(bestCP), fg, bg
-}
-
-// v2DebugCount accumulates per-render statistics when SCROLL_V2_DEBUG
-// is set. Flushed to stderr at the end of each rendered image so
-// the user can see what's actually happening.
-var (
-	v2DebugMu         sync.Mutex
-	v2DebugBinaryWins int
-	v2DebugSoftWins   int
-	v2DebugBinResSum  int64
-	v2DebugSoftResSum int64
-	v2DebugCellsSeen  int
-)
-
-func v2DebugCount(mask uint32, binRes, softRes int, softWon bool) {
-	v2DebugMu.Lock()
-	v2DebugCellsSeen++
-	v2DebugBinResSum += int64(binRes)
-	v2DebugSoftResSum += int64(softRes)
-	if softWon {
-		v2DebugSoftWins++
-	} else {
-		v2DebugBinaryWins++
-	}
-	v2DebugMu.Unlock()
-}
-
-func v2DebugFlush() {
-	if os.Getenv("SCROLL_V2_DEBUG") == "" {
-		return
-	}
-	v2DebugMu.Lock()
-	defer v2DebugMu.Unlock()
-	if v2DebugCellsSeen == 0 {
-		return
-	}
-	fmt.Fprintf(os.Stderr,
-		"v2: %d cells, binary wins=%d (%.1f%%), soft wins=%d (%.1f%%); "+
-			"mean residual bin=%.1f soft=%.1f\n",
-		v2DebugCellsSeen,
-		v2DebugBinaryWins,
-		100*float64(v2DebugBinaryWins)/float64(v2DebugCellsSeen),
-		v2DebugSoftWins,
-		100*float64(v2DebugSoftWins)/float64(v2DebugCellsSeen),
-		float64(v2DebugBinResSum)/float64(v2DebugCellsSeen),
-		float64(v2DebugSoftResSum)/float64(v2DebugCellsSeen),
-	)
-	v2DebugBinaryWins = 0
-	v2DebugSoftWins = 0
-	v2DebugBinResSum = 0
-	v2DebugSoftResSum = 0
-	v2DebugCellsSeen = 0
-}
-
-
-// gradientResidual computes the perceptual squared distance
-// between sampled sub-pixels and a gradient-glyph rendering that
-// paints each sub-pixel i as bg + coverages[i]*(fg-bg).
-func gradientResidual(sub []color.RGBA, coverages []float32,
-	fg, bg color.RGBA) int {
-	fr, fg_, fb := float64(fg.R), float64(fg.G), float64(fg.B)
-	br, bg_, bb := float64(bg.R), float64(bg.G), float64(bg.B)
-	total := 0
-	for i, sp := range sub {
-		t := float64(coverages[i])
-		r := br + t*(fr-br)
-		g := bg_ + t*(fg_-bg_)
-		b := bb + t*(fb-bb)
-		rendered := color.RGBA{
-			R: uint8(clamp255(r)), G: uint8(clamp255(g)),
-			B: uint8(clamp255(b)), A: 255,
-		}
-		total += dist2(sp, rendered)
-	}
-	return total
-}
-
-func clamp255(v float64) float64 {
-	if v < 0 {
-		return 0
-	}
-	if v > 255 {
-		return 255
-	}
-	return v
-}
-
-func fineBlockLinesWithOCR(img *Image, cols, rows int, ocr []OCRBox) []string {
-	return fineBlockLinesWithGlyph(img, cols, rows, ocr, v1GlyphForPattern)
-}
-
-func fineBlockLinesWithGlyph(img *Image, cols, rows int, ocr []OCRBox,
-	glyphFor glyphLookup) []string {
-	gradientInit()
-	canonicalInit()
 	src, _, err := image.Decode(bytes.NewReader(img.Data))
 	if err != nil {
 		return nil
-	}
-	// Build a per-cell OCR character map. overlay[y*cols+x] holds a
-	// rune for cells that should render as literal text (and their
-	// fg/bg sampled from the source image), else 0.
-	var overlay []rune
-	var overlayFg, overlayBg []color.RGBA
-	if len(ocr) > 0 {
-		srcW := src.Bounds().Dx()
-		srcH := src.Bounds().Dy()
-		overlay = make([]rune, cols*rows)
-		overlayFg = make([]color.RGBA, cols*rows)
-		overlayBg = make([]color.RGBA, cols*rows)
-		for _, box := range ocr {
-			if box.Text == "" || box.W <= 0 || box.H <= 0 {
-				continue
-			}
-			// Text bbox → cell bbox in target grid.
-			cx0 := box.X * cols / srcW
-			cy0 := box.Y * rows / srcH
-			cx1 := (box.X + box.W) * cols / srcW
-			cy1 := (box.Y + box.H) * rows / srcH
-			if cx1 <= cx0 || cy1 <= cy0 {
-				continue
-			}
-			if cx0 < 0 {
-				cx0 = 0
-			}
-			if cy0 < 0 {
-				cy0 = 0
-			}
-			if cx1 > cols {
-				cx1 = cols
-			}
-			if cy1 > rows {
-				cy1 = rows
-			}
-			// Distribute runes of box.Text evenly across cx0..cx1.
-			runes := []rune(box.Text)
-			nRunes := len(runes)
-			cellSpan := cx1 - cx0
-			// Pick cell row that best matches the vertical centre.
-			cy := (cy0 + cy1) / 2
-			if cy >= rows {
-				cy = rows - 1
-			}
-			// Sample fg/bg: fg = darkest source pixel near text centre;
-			// bg = lightest. Works because mermaid text is high-contrast
-			// against its node background.
-			fgS, bgS := sampleTextColors(src, box.X, box.Y, box.W, box.H)
-			for i, r := range runes {
-				// Map rune index → cell column.
-				var cxEmit int
-				if nRunes == 1 {
-					cxEmit = cx0 + cellSpan/2
-				} else {
-					cxEmit = cx0 + i*cellSpan/nRunes
-				}
-				if cxEmit < 0 {
-					cxEmit = 0
-				}
-				if cxEmit >= cols {
-					cxEmit = cols - 1
-				}
-				idx := cy*cols + cxEmit
-				overlay[idx] = r
-				overlayFg[idx] = fgS
-				overlayBg[idx] = bgS
-			}
-		}
 	}
 	// Multisample: 2× the sub-pixel grid dimensions, so each of the
 	// 15 sub-pixels samples a 2×2 block of source pixels that gets
@@ -1317,37 +855,11 @@ func fineBlockLinesWithGlyph(img *Image, cols, rows int, ocr []OCRBox,
 					diffuse(gx+1, gy+1, er, eg, eb, 1.0/16)
 				}
 			}
-			glyph, newFg, newBg := glyphFor(sub[:], pattern, fg, bg)
-			fg, bg = newFg, newBg
-			// OCR overlay: if this cell has a recognised character,
-			// replace glyph with the literal char and use the
-			// sampled fg/bg from the text bbox.
-			if overlay != nil {
-				idx := y*cols + x
-				if overlay[idx] != 0 {
-					glyph = string(overlay[idx])
-					fg = overlayFg[idx]
-					bg = overlayBg[idx]
-				}
-			}
-
-			cellGlyphs[y][x] = glyph
+			cellGlyphs[y][x] = string(rune(fineBlocksPUABase + int(pattern)))
 			cellFg[y][x] = fg
 			cellBg[y][x] = bg
 		}
 	}
-
-	// F4 (cross-cell colour smoothing) was prototyped here and
-	// empirically made rendering WORSE in smooth gradient regions.
-	// Root cause: nudging fg↔fg and bg↔bg across neighbour pairs
-	// assumes positional correspondence between per-cell k-means
-	// clusters, but adjacent cells in a gradient have SHIFTED
-	// colour pairs — one cell's "fg" may be the next cell's "bg"
-	// in absolute luminance. Positional nudging destroys that
-	// shift and produces blotchy texture.
-	// Fix would need to operate at the encoder level (shared
-	// colour palette or colour error diffusion across cells), not
-	// as a post-hoc nudge.
 
 	// Serialise 2D cell buffers into per-row SGR-styled strings.
 	out := make([]string, rows)
@@ -1373,7 +885,6 @@ func fineBlockLinesWithGlyph(img *Image, cols, rows int, ocr []OCRBox,
 		out[y] = b.String()
 	}
 	fbDebugFlush()
-	v2DebugFlush()
 	return out
 }
 
@@ -1423,7 +934,7 @@ func fbDebugLogPattern(pattern uint32, residual int) {
 // via a finalizer elsewhere — but since scroll is a short-lived
 // process, deferring flush to process exit via runtime would add
 // complexity. Instead we flush periodically and at end of each
-// fineBlockLinesWithOCR call (cheap bufio.Flush).
+// fineBlockLines call (cheap bufio.Flush).
 func fbDebugFlush() {
 	if fbDebugOff || fbDebugBuf == nil {
 		return

@@ -1,20 +1,18 @@
 # Mermaid diagram sample
 
-scroll renders `mermaid` code blocks as diagrams when
-[`mmdc`](https://github.com/mermaid-js/mermaid-cli) is on PATH.
-Without mmdc, the block falls back to syntax-highlighted source.
+scroll renders `mermaid` code blocks via
+[`termaid`](https://github.com/fasouto/termaid) when it's on
+PATH. Without termaid, the block falls back to
+syntax-highlighted source.
 
 ```bash
-# One-time install (npm global):
-npm install -g @mermaid-js/mermaid-cli
-
-# Or via apt on some distros:
-sudo apt install mermaid-cli
+# One-time install (Go):
+go install github.com/fasouto/termaid@latest
 ```
 
-Rendered PNGs are cached at `~/.cache/scroll/mermaid/` keyed by
-content hash, so edits cause a re-render but unchanged diagrams
-reload instantly.
+Termaid renders mermaid as Unicode box-drawing text, so labels
+stay legible at any terminal size and there's no Chromium /
+PNG round-trip.
 
 ## Flowchart
 
@@ -33,11 +31,11 @@ flowchart LR
 sequenceDiagram
     participant U as User
     participant S as scroll
-    participant M as mmdc
+    participant T as termaid
     U->>S: open mermaid.md
-    S->>M: render diagram
-    M-->>S: diagram.png
-    S-->>U: inline image
+    S->>T: render diagram
+    T-->>S: text lines
+    S-->>U: inline diagram
 ```
 
 ## State machine

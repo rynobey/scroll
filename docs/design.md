@@ -8,8 +8,9 @@ navigation than existing terminal viewers like `glow` or
 This document captures the architecture and the design decisions behind
 it. For the list of pending features and parked experiments, see
 [roadmap.md](roadmap.md). For the image-rendering pipeline's custom
-font work, see [fine-blocks.md](fine-blocks.md) and
-[fine-blocks-v2.md](fine-blocks-v2.md).
+font work, see [fine-blocks.md](fine-blocks.md). For directions we
+tried and pulled (fine-blocks v2, mmdc + OCR mermaid path), see
+[experiments.md](experiments.md).
 
 ## Goals
 
@@ -50,9 +51,7 @@ scroll/
 │   ├── inline/                     # shared inline Token / WrapTokens / DrawLine
 │   ├── render/                     # AST → canvas (blocks, inline, code, tables)
 │   │   ├── render.go               # top-level walk + block renderers
-│   │   ├── mermaid.go              # mmdc shell-out + content-hash cache
-│   │   ├── termaid.go              # termaid shell-out (preferred mermaid path)
-│   │   └── ocr.go                  # tesseract overlay for mmdc-rendered diagrams
+│   │   └── termaid.go              # termaid shell-out for mermaid blocks
 │   ├── table/                      # table layout: sizing, wrapping, borders
 │   ├── theme/                      # Theme, Element, Layout, built-ins, TOML loader, template DSL
 │   ├── nav/                        # link resolution, anchor slugs, back/forward stack
@@ -60,9 +59,9 @@ scroll/
 │   ├── search/                     # within-doc search (RE2 + literal fallback)
 │   ├── state/                      # per-file scroll-position persistence
 │   └── imgproto/                   # terminal-graphics protocols:
-│                                   #   Kitty, FineBlocks, FineBlocksV2, Blocks
+│                                   #   Blocks (default), FineBlocks (PUA font), Kitty (experimental)
 ├── nvim/                           # Lua plugin (floating-window PTY preview)
-├── scripts/                        # font-patcher + fineblocks v2 vocab tools
+├── scripts/                        # font-patcher.py for the FineBlocks PUA font
 ├── examples/                       # sample configs
 └── testdata/                       # fixtures used by tests and photo samples
 ```
@@ -264,48 +263,43 @@ the derived geometry; both static and interactive modes honour it.
 
 The `imgproto` package detects the best available image-rendering
 protocol and supplies the escape sequences to render an image at
-a specific cell size. The detection chain (overridable via
+a specific cell size. The auto-detection chain (overridable via
 `SCROLL_IMG_PROTO`):
 
-1. **Kitty** — native graphics protocol, used when the terminal
-   advertises support via `KITTY_WINDOW_ID`, `TERM=*kitty*`,
-   `TERM_PROGRAM=WezTerm`/`ghostty`, or `GHOSTTY_RESOURCES_DIR`.
-2. **FineBlocks** — 3×5 sub-pixel grid via a custom PUA-patched
+1. **FineBlocks** — 3×5 sub-pixel grid via a custom PUA-patched
    font. Used when fontconfig resolves our PUA range to a
    `…Scroll`-suffixed family. See [fine-blocks.md](fine-blocks.md).
-3. **Blocks** — Unicode quadrant + sextant glyphs with truecolor
+2. **Blocks** — Unicode quadrant + sextant glyphs with truecolor
    SGR. Works on every modern terminal with 24-bit colour and a
    font containing the standard block glyphs.
-4. **None** — plain `[image: alt]` placeholder (in the `image`
+3. **None** — plain `[image: alt]` placeholder (in the `image`
    theme element) when no graphics protocol is usable.
 
-`FineBlocksV2` is the phase-1 structural redesign of the
-fine-blocks encoder — a curated ~2,000-glyph vocabulary with
-Hamming nearest-mask matching. Opt in via
-`SCROLL_IMG_PROTO=fineblocksv2`. See
-[fine-blocks-v2.md](fine-blocks-v2.md).
+`Kitty` (the native graphics protocol covering Kitty, WezTerm,
+Ghostty) is **experimental** and excluded from the auto chain
+because it hasn't been exercised across enough terminal
+configurations. Opt in explicitly with
+`SCROLL_IMG_PROTO=kitty,blocks` (the trailing fallback ensures
+non-Kitty terminals still get something).
+
+For directions we tried and dropped — fine-blocks v2 and the
+mmdc + tesseract OCR mermaid path — see
+[experiments.md](experiments.md).
 
 ### Mermaid rendering
 
-Fenced code blocks tagged `mermaid` render via one of two paths,
-picked at runtime:
+Fenced code blocks tagged `mermaid` render via the
+[termaid](https://github.com/fasouto/termaid) CLI when it's on
+`$PATH`: Unicode box-drawing output directly on the canvas, no
+Chromium dependency, text labels stay as real text.
+`SCROLL_TERMAID_THEME` selects termaid's theme. When termaid
+isn't installed (or fails on a particular diagram), the block
+falls through to ordinary syntax-highlighted code-block
+rendering.
 
-1. **termaid** (preferred when installed) — Unicode box-drawing
-   output directly on the canvas, no Chromium dependency, text
-   labels stay as real text.
-2. **mmdc** (`@mermaid-js/mermaid-cli`) — PNG via headless
-   Chromium, content-hash-cached under
-   `$XDG_CACHE_HOME/scroll/mermaid/`, then fed through the
-   `imgproto` image pipeline. If `tesseract` is available, its
-   word-level boxes are overlaid on the rendered PNG so labels
-   render as sharp characters instead of fine-blocks-approximated
-   pixels.
-
-`SCROLL_MERMAID_ENGINE` forces a specific engine (`termaid` /
-`mmdc` / `auto`); `SCROLL_MERMAID_THEME` sets mmdc's theme;
-`SCROLL_TERMAID_THEME` sets termaid's. When neither tool is on
-`$PATH`, mermaid blocks render as ordinary syntax-highlighted
-code blocks.
+A previous PNG-via-mmdc path with optional tesseract OCR overlay
+was removed — see [experiments.md](experiments.md) for that
+record.
 
 ### Large document strategy (planned)
 
@@ -397,11 +391,14 @@ Flags:
 - **Custom sub-pixel font over sixel.** Fine-blocks ships as a
   patched font so images render through the ordinary
   text-emission path — works on any terminal with truecolor SGR,
-  no protocol negotiation, no per-terminal quirks. Kitty is still
-  preferred when available (true graphics), but the fine-blocks
-  path means scroll has a good image story even when no graphics
-  protocol is usable.
-- **Termaid preferred over mmdc when both are installed.** Text
-  output avoids the ~1–2s Chromium cold start, stays crisp at any
-  zoom, and doesn't need `--no-sandbox` gymnastics. mmdc remains
-  the fallback for diagrams termaid can't render.
+  no protocol negotiation, no per-terminal quirks. The
+  fine-blocks path means scroll has a good image story even when
+  no graphics protocol is usable. Kitty is preferred when
+  available (true graphics) but is currently opt-in — see the
+  Image rendering section.
+- **Text-output mermaid only.** Mermaid blocks render via
+  termaid (Unicode box-drawing) and nothing else. The previous
+  PNG-via-mmdc fallback was removed because the Chromium
+  dependency, ~1–2s cold start, and `--no-sandbox` gymnastics
+  weren't worth the marginal coverage of a few diagram types
+  termaid doesn't yet support. See [experiments.md](experiments.md).

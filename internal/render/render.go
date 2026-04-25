@@ -393,27 +393,12 @@ func (r *renderer) tryRenderBlockImage(p *ast.Paragraph) bool {
 	return true
 }
 
-// tryRenderMermaid renders a mermaid code block. Prefers the
-// termaid CLI (direct Unicode art, text labels stay as text) when
-// available; falls back to mmdc + PNG + imgproto when termaid is
-// missing or explicitly disabled. Returns true on success, false
-// to fall through to regular code-block rendering.
-//
-// Engine selection via SCROLL_MERMAID_ENGINE: "termaid", "mmdc",
-// or "auto" (default — prefer termaid).
+// tryRenderMermaid renders a mermaid code block via the termaid
+// CLI (Unicode box-drawing output, text labels stay as text).
+// Returns true on success, false to fall through to regular
+// code-block rendering when termaid isn't installed or fails.
 func (r *renderer) tryRenderMermaid(src string) bool {
-	engine := mermaidEngine()
-	if engine == "termaid" || engine == "auto" {
-		if r.tryRenderMermaidTermaid(src) {
-			return true
-		}
-		if engine == "termaid" {
-			mermaidDebug("termaid engine requested but rendering failed")
-			return false
-		}
-		// auto: fall through to mmdc
-	}
-	return r.tryRenderMermaidMmdc(src)
+	return r.tryRenderMermaidTermaid(src)
 }
 
 // tryRenderMermaidTermaid renders via termaid. The output lines
@@ -450,68 +435,6 @@ func (r *renderer) tryRenderMermaidTermaid(src string) bool {
 	r.row += r.theme.CodeBlock.BlankAbove
 	for i, line := range lines {
 		if pad != "" {
-			line = pad + line
-		}
-		r.canvas.SetRawPrefix(r.row+i, line)
-		r.canvas.BlankRow(r.row + i)
-	}
-	r.row += len(lines)
-	r.row += r.theme.CodeBlock.BlankBelow
-	return true
-}
-
-// tryRenderMermaidMmdc is the original PNG-via-mmdc path.
-func (r *renderer) tryRenderMermaidMmdc(src string) bool {
-	path, err := mermaidRender(src)
-	if err != nil || path == "" {
-		return false
-	}
-	loaded, err := imgproto.Load(path, "")
-	if err != nil || loaded == nil {
-		return false
-	}
-	cellAspect := 2.2
-	if v := os.Getenv("SCROLL_CELL_ASPECT"); v != "" {
-		if f, err := strconv.ParseFloat(v, 64); err == nil && f > 0 {
-			cellAspect = f
-		}
-	}
-	// Mermaid diagrams need extra vertical space so text inside
-	// nodes spans enough cells to be legible. 120 rows is well past
-	// a typical flowchart's natural height.
-	cols, rows := imgproto.CellsFor(loaded, r.canvas.Width(), 120, cellAspect)
-	if cols <= 0 || rows <= 0 {
-		return false
-	}
-	// OCR (opt-in): overlay recognised text characters on the
-	// fine-blocks rendering. Enabled with SCROLL_MERMAID_OCR=1.
-	// Disabled by default — at mermaid's typical render scale,
-	// tesseract misses too much text to be reliably helpful.
-	var ocr []imgproto.OCRBox
-	if os.Getenv("SCROLL_MERMAID_OCR") != "" {
-		words, _ := ocrMermaid(path)
-		for _, w := range words {
-			ocr = append(ocr, imgproto.OCRBox{
-				Text: w.Text,
-				X:    w.X, Y: w.Y, W: w.W, H: w.H,
-			})
-		}
-	}
-	lines := imgproto.RenderWithOCR(loaded, cols, rows, r.imgProto, ocr)
-	if len(lines) == 0 {
-		return false
-	}
-	leftPad := 0
-	if cols < r.canvas.Width() {
-		leftPad = (r.canvas.Width() - cols) / 2
-	}
-	pad := ""
-	if leftPad > 0 {
-		pad = strings.Repeat(" ", leftPad)
-	}
-	r.row += r.theme.CodeBlock.BlankAbove
-	for i, line := range lines {
-		if line != "" && pad != "" {
 			line = pad + line
 		}
 		r.canvas.SetRawPrefix(r.row+i, line)
@@ -856,25 +779,13 @@ func (r *renderer) renderCodeBlock(n ast.Node) {
 		lang = string(f.Language(r.src))
 	}
 
-	// Mermaid: try to render the diagram via mmdc. If mmdc isn't
-	// available or rendering fails, fall through to syntax-highlight
-	// the source as a normal code block.
-	if lang == "mermaid" {
-		mermaidDebug("saw mermaid block; imgProto=%d engine=%s termaid=%v srcLen=%d",
-			r.imgProto, mermaidEngine(), termaidAvailable(),
-			len(strings.Join(extractCodeLines(n, r.src), "\n")))
-	}
-	if lang == "mermaid" {
-		// termaid renders as text so it's fine without an image
-		// protocol; mmdc needs one for the PNG → cell pipeline.
-		imgOK := r.imgProto != imgproto.ProtocolNone
-		termaidOK := termaidAvailable() && mermaidEngine() != "mmdc"
-		if imgOK || termaidOK {
-			src := strings.Join(extractCodeLines(n, r.src), "\n")
-			if r.tryRenderMermaid(src) {
-				return
-			}
-			mermaidDebug("tryRenderMermaid returned false")
+	// Mermaid: try to render the diagram via termaid. If termaid
+	// isn't installed or rendering fails, fall through to
+	// syntax-highlight the source as a normal code block.
+	if lang == "mermaid" && termaidAvailable() {
+		src := strings.Join(extractCodeLines(n, r.src), "\n")
+		if r.tryRenderMermaid(src) {
+			return
 		}
 	}
 
