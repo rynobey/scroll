@@ -15,8 +15,6 @@ Concrete steps to take the repo from "imported" to
   markers point at `docs/screenshots/{hero,multi-column,fineblocks-photo}.png`.
   Capture and drop them in (the docs/screenshots/README.md
   has capture suggestions).
-- **Clean `testdata/`.** Current footprint ~600K; audit for
-  fixtures that aren't load-bearing for any test and remove.
 - **GoReleaser (optional).** The current `release.yml` is a
   hand-rolled cross-compile + archive flow that works for
   linux/darwin amd64+arm64. If we want windows builds, signed
@@ -40,7 +38,7 @@ Concrete steps to take the repo from "imported" to
   (indirect dep via bubbletea) declares MIT in its `README.md`
   but ships no committed `LICENSE` file. Currently a non-issue
   for scroll because the package only compiles on Windows and
-  we don't ship Windows builds — `go-licenses` skips it. If
+  we don't ship Windows builds — `make licenses` skips it. If
   Windows ever becomes a release target, we'd hit it; worth
   filing an upstream PR adding a `LICENSE` file as defensive
   hygiene either way.

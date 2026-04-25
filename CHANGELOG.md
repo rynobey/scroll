@@ -119,16 +119,20 @@ description of what scroll ships today.
 - **Minimum Go: 1.25.9.** Bumped from 1.25.3 to pick up
   stdlib security fixes flagged by govulncheck (crypto/x509,
   crypto/tls, net/url, os).
-- Makefile targets: `build`, `test`, `release`, `clean`.
-  `make release` cross-compiles linux + darwin (amd64 + arm64).
+- Makefile targets: `build`, `test`, `release`, `licenses`,
+  `clean`. `make release` cross-compiles linux + darwin
+  (amd64 + arm64). `make licenses` walks `go list -deps` and
+  copies each dependency's LICENSE / COPYING file into
+  `third_party/`.
 - GitHub Actions workflow `ci.yml`: `go vet`, `staticcheck`,
   `govulncheck`, `go test -race`, `go build` on every PR and
   push to `main`.
 - GitHub Actions workflow `release.yml`: tag-triggered
   cross-platform build, archives each binary as
-  `scroll-<tag>-<os>-<arch>.tar.gz` with `LICENSE` and
-  `README.md`, generates `checksums.txt`, attaches everything
-  to the GitHub release.
+  `scroll-<tag>-<os>-<arch>.tar.gz` containing the binary,
+  `LICENSE`, `README.md`, and the `third_party/` tree of
+  dependency notices. Generates `checksums.txt`, attaches
+  everything to the GitHub release.
 - Dependabot enabled (monthly) for both `gomod` and
   `github-actions`.
 

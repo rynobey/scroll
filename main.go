@@ -1,9 +1,7 @@
-// scroll — a terminal markdown viewer. This binary is being built
-// incrementally alongside sesh; long-term it will live in its own repo.
+// scroll — a terminal markdown viewer.
 //
-// Current capabilities: static render (--static) of a markdown file.
-// Interactive viewer, tables, navigation, config loading, and theming
-// land in subsequent tranches.
+// CLI entrypoint. The actual rendering and viewer logic live under
+// internal/render and cmd/. See docs/design.md for architecture.
 package main
 
 import (

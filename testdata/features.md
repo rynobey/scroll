@@ -14,7 +14,7 @@ spaces or a backslash still wrap correctly.
 
 Links come in several flavours: a [relative markdown file](sample2.md),
 an [absolute URL](https://example.com), an [in-doc anchor](#tables),
-an autolink <https://github.com/rynobey/sesh>, and an email autolink
+an autolink <https://github.com/rynobey/scroll>, and an email autolink
 <ryno@example.com>.
 
 Images render as inline placeholders — ![diagram](./assets/flow.png)
