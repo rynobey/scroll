@@ -26,7 +26,16 @@ func main() {
 	flag.Usage = func() {
 		fmt.Fprintln(os.Stderr, "usage: scroll [flags] <file.md>")
 		fmt.Fprintln(os.Stderr, "       scroll [flags] -      (read stdin)")
-		flag.PrintDefaults()
+		fmt.Fprintln(os.Stderr)
+		fmt.Fprintln(os.Stderr, "Flags:")
+		flag.VisitAll(func(f *flag.Flag) {
+			name, usage := flag.UnquoteUsage(f)
+			if name == "" {
+				fmt.Fprintf(os.Stderr, "  --%s\n    \t%s\n", f.Name, usage)
+			} else {
+				fmt.Fprintf(os.Stderr, "  --%s %s\n    \t%s\n", f.Name, name, usage)
+			}
+		})
 	}
 	flag.Parse()
 
