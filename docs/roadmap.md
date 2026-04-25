@@ -46,8 +46,12 @@ Concrete steps to take the repo from "imported" to
 - **Config docs.** Ship a commented `config.toml.example` with
   every theme knob the viewer understands. Today `--print-theme`
   gives you the effective theme, but there's no reference doc.
-- **`CHANGELOG.md` + first tag.** Create an initial `v0.1.0`
-  changelog entry, tag the first release.
+- **First tag.** Cut `v0.1.0`. The `CHANGELOG.md` entry is
+  already populated under `[Unreleased]` — release-day workflow
+  is rename to `[0.1.0] - <date>`, add a fresh empty
+  `[Unreleased]`, fix the reference links, push, then `git tag
+  v0.1.0 && git push --tags` (the release workflow takes it
+  from there).
 - **`CONTRIBUTING.md` + issue/PR templates.** Lightweight —
   what tests to run, how to reproduce a fineblocks font issue,
   the preferred commit-message shape.

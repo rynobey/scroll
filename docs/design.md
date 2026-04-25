@@ -213,18 +213,22 @@ Tab / Shift+Tab       cycle focused link
 Enter                 follow focused link (relative path, anchor, or URL via xdg-open)
 Ctrl+O / Ctrl+I       back / forward in link history
 
-]] / [[               next / previous H1
-]} / [{               next / previous same-level heading
-]m / [m               next / previous deeper heading
-]M / [M               next / previous shallower heading
+J / K                 next / previous same-level heading
+L                     next deeper heading (descend the heading tree)
+H                     previous shallower heading (ascend the heading tree)
 
 za                    toggle fold at cursor
 zM / zR               close / open all folds
-zt / zz / zb          scroll current line to top / center / bottom
 
 <space>               jump-to-heading picker (substring filter)
+Ctrl+P                miller-columns file picker
 /                     search forward (RE2 regex, case-insensitive; falls back to literal)
 n / N                 next / previous match
+
+V                     toggle movable cursor (enables visual-line yank with v / y)
+
+1 / 2 / 3             switch to 1- / 2- / 3-column layout
++ / -                 widen / narrow content (1 cell)
 
 ?                     full-screen help overlay (any key dismisses)
 q / esc / ctrl+c      quit
