@@ -1,0 +1,14 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Usage question or design discussion
+    url: https://github.com/rynobey/scroll/discussions
+    about: |
+      For "how do I do X with scroll" or general design
+      conversations, please open a discussion instead of an
+      issue. Issues are reserved for actionable bugs and
+      concrete feature requests.
+  - name: Report a security vulnerability
+    url: https://github.com/rynobey/scroll/security/advisories/new
+    about: |
+      Security issues go through GitHub's private vulnerability
+      reporting, not the public issue tracker. See SECURITY.md.

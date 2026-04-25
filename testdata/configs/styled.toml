@@ -1,0 +1,46 @@
+# Demonstrates the full template DSL — heading templates, list
+# bullets, blockquote/code prefixes, and per-language syntax
+# highlight styles. Also shows that the settings layer over the
+# built-in default (anything you don't set here keeps its default).
+
+max_width = 90
+side_margin = 4
+line_spacing = 1
+
+[h1]
+color = "215"
+bold = true
+template = "{8}{rule}\n{215}{bold}  {text}\n{8}{rule}"
+
+[h2]
+color = "12"
+bold = true
+template = "{12}{bold}▸ {text}"
+
+[h3]
+color = "14"
+template = "{14}{bold}  ◦ {text}"
+
+[item]
+color = "252"
+prefix = "{215}▸ "
+
+[block_quote]
+color = "244"
+prefix = "{10}┃ "
+
+[code_block]
+color = "244"
+prefix = "{8}│ "
+
+# Different syntax-highlight styles per language.
+code_style = "monokai"
+
+[code_styles]
+go = "dracula"
+python = "solarized-dark"
+bash = "nord"
+
+numbered_format = "{215}{bold}({n}) "
+task_checked = "✓"
+task_unchecked = "·"

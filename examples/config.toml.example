@@ -1,0 +1,146 @@
+# Example scroll config. Drop at ~/.config/scroll/config.toml
+# (or pass --config PATH). Every value is optional — anything
+# you don't set falls through to the built-in default theme.
+#
+# Full reference: docs/configuration.md
+# Schema dump:    scroll --print-theme
+
+# --- Document-wide layout ---------------------------------------------------
+
+max_width        = 0      # max width per column; 0 = full terminal
+side_margin      = 0
+min_margin       = 1
+top_pad          = 1
+bottom_pad       = 2
+columns          = 1      # 2 / 3 = newspaper layout when wide enough
+column_gutter    = 4
+line_spacing     = 1
+section_spacing  = 1
+list_indent      = 2
+item_spacing     = 1
+blockquote_indent = 2
+
+scroll_mode = "top"        # "top" | "center" | "preserve"
+code_style  = "monokai"    # default chroma style; per-lang overrides below
+
+# Per-language code highlighting. Falls back to `code_style`.
+# [code_styles]
+# go     = "dracula"
+# python = "solarized-dark"
+
+# --- Lists and tasks --------------------------------------------------------
+
+numbered_format = "{215}{bold}{n}. "
+
+# Per-depth bullet glyphs and colours. Last entry repeats for
+# deeper levels. Set to [] to use [item].prefix instead.
+item_prefix_by_depth = ["● ", "◆ ", "▸ ", "▪ "]
+item_color_by_depth  = ["215", "12", "14", "14"]
+
+numbered_format_by_depth = [
+  "{215}{bold}{n}. ",
+  "{12}{bold}{n}. ",
+  "{14}{bold}{n}. ",
+  "{14}{bold}{n}. ",
+]
+
+task_checked   = "[x]"
+task_unchecked = "[ ]"
+
+# --- Per-element styling ----------------------------------------------------
+# All fields optional. See docs/configuration.md for the full
+# DSL used in `template` and `prefix`.
+
+[h1]
+color = "215"
+bold = true
+blank_above = 1
+blank_below = 1
+# template = "{215}{bold}{text}\n{8}{rule}"   # H1 with auto rule below
+
+[h2]
+color = "12"
+bold = true
+blank_above = 1
+blank_below = 1
+
+[h3]
+color = "14"
+bold = true
+blank_below = 1
+
+[h4]
+color = "10"
+blank_below = 1
+
+[h5]
+color = "231"
+blank_below = 1
+
+[h6]
+color = "244"
+blank_below = 1
+
+[paragraph]
+color = "252"
+
+[emph]
+italic = true
+
+[strong]
+bold = true
+color = "231"
+
+[link]
+color = "12"
+underline = true
+
+[inline_code]
+color = "14"
+
+[image]
+color = "13"
+italic = true
+
+[code_block]
+color = "244"
+blank_above = 1
+blank_below = 1
+# prefix = "{4}┃ "                            # left-edge code gutter
+
+[block_quote]
+color = "244"
+prefix = "{4}│ "
+
+[list]
+color = "252"
+
+[item]
+color = "252"
+prefix = "{215}{bold}• "                      # used when item_prefix_by_depth = []
+
+[hr]
+color = "8"
+
+[status_bar]
+# color = "0"
+# background = "215"
+
+# --- Tables -----------------------------------------------------------------
+
+[table]
+style          = "grid"   # "grid" | "simple" | "minimal" | "compact"
+border_color   = "8"
+header_bold    = true
+auto_fit       = true
+min_col_width  = 8
+max_col_width  = 40
+cell_padding   = 1
+wrap_cells     = true
+outer_border   = false
+outer_heavy    = true
+header_heavy   = true
+column_divider = false
+row_separator  = true
+align          = "center"
+# header_bg    = "237"

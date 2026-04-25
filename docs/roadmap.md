@@ -1,0 +1,206 @@
+# scroll — roadmap
+
+Pending features, follow-ups, and parked experiments. The first
+section tracks open-source release prep; after that is the
+feature/enhancement backlog grouped by area.
+
+For what's *shipped*, see [design.md](design.md).
+
+## Open-sourcing prep
+
+Concrete steps to take the repo from "imported" to
+"ready to show people":
+
+- **README screenshots.** The README's three `<!-- TODO -->`
+  markers point at `docs/screenshots/{hero,multi-column,fineblocks-photo}.png`.
+  Capture and drop them in (the docs/screenshots/README.md
+  has capture suggestions).
+- **Clean `testdata/`.** Current footprint ~600K; audit for
+  fixtures that aren't load-bearing for any test and remove.
+- **GoReleaser (optional).** The current `release.yml` is a
+  hand-rolled cross-compile + archive flow that works for
+  linux/darwin amd64+arm64. If we want windows builds, signed
+  binaries, package-manager publishing (Homebrew tap, AUR,
+  Scoop), `goreleaser` is the canonical replacement. Defer
+  unless one of those becomes a real ask.
+- **Install docs.** Verify `go install
+  github.com/rynobey/scroll@latest` works once pushed. Add a
+  pre-built-binary path (curl installer or release download
+  instructions).
+- **First tag.** Cut `v0.1.0`. CHANGELOG entry is already
+  populated under `[Unreleased]`. Full pre-flight + tag +
+  post-tag checklist in [`docs/releasing.md`](releasing.md).
+- **Maybe split the nvim plugin to its own repo.** Decision
+  for v0.1.0 was **in-tree**, with the install awkwardness
+  (manual clone + lazy.nvim `dir = …`) documented in
+  [`nvim/README.md`](../nvim/README.md). Revisit if usage picks
+  up enough that the install friction matters; splitting to
+  `rynobey/scroll.nvim` is ~half a day of work.
+- **Upstream licence nit: `mattn/go-localereader`.** The module
+  (indirect dep via bubbletea) declares MIT in its `README.md`
+  but ships no committed `LICENSE` file. Currently a non-issue
+  for scroll because the package only compiles on Windows and
+  we don't ship Windows builds — `go-licenses` skips it. If
+  Windows ever becomes a release target, we'd hit it; worth
+  filing an upstream PR adding a `LICENSE` file as defensive
+  hygiene either way.
+
+## Big-bet features (own scope)
+
+- **Native nvim preview plugin.** Reimplement scroll's
+  multi-column markdown view as a Lua plugin so it runs inside a
+  real nvim buffer (native search, jump-to-line, fold, no
+  terminal-emulator quirks). 1-2k lines of Lua + Treesitter;
+  almost certainly a separate repo. Decide first whether the
+  existing floating-terminal preview (shipped in `nvim/`) is
+  sufficient — at ≥ 200-col width it already picks 2 columns
+  automatically. If yes, this whole item is unnecessary.
+
+- **Sliding-window rendering for large documents.** For docs
+  above a threshold (~10k lines), pre-render a sliding window
+  around the viewport instead of the whole document. Features
+  that require full-doc rendering degrade cleanly: global search
+  falls back to in-window, full TOC falls back to in-window
+  headings, jump-to-end seeks and re-renders the tail. Below
+  the threshold, behaviour is unchanged (pre-render everything).
+
+- **Cross-file search and fuzzy file picker.** For docs-heavy
+  workflows — grep across a directory of markdown files, fuzzy
+  pick the result. Out of scope for v1 but natural extension
+  once within-doc search is battle-tested.
+
+## Fine-blocks enhancements (parked)
+
+- **Sub-cell origin search for fineblocks encoder.** Cell
+  boundaries are the only hard constraint in this pipeline (2
+  colours per cell), so sharp features (edges, thin lines) that
+  straddle a cell boundary get quantised across two incompatible
+  2-colour fits. For each image, try several fractional-cell
+  offsets (e.g. a 4×4 grid of ¼-cell shifts), re-run the
+  fineblocks encoder for each, sum per-cell SSE against source
+  sub-pixel colours, and render with the lowest-error offset.
+  That shifts sharp edges *into* cell interiors where both
+  colours on the edge can be expressed exactly. Cost: ~16 trials
+  × ~30ms/image = ~500ms per image — fine for static rendering,
+  painful for live reload. Cache by image content-hash to
+  amortise across rebuilds. Applies to both the default PSF
+  mode and the experimental --halftone font.
+
+- **Per-image size override / scale flag.** Currently `CellsFor`
+  picks cell-grid dimensions from the image's pixel aspect and
+  the available column width. Add a `--img-scale N` flag and/or
+  markdown size attributes (`![alt](img.png =200%)` or
+  `=400x`) so authors can render specific images at 2-3× the
+  default size, trading screen real estate for per-image
+  resolution. Trivial implementation — a multiplier in
+  `CellsFor` and parsing in `tryRenderBlockImage`.
+
+- **In-canvas OCR-style text matching for screenshots.** For
+  each image cell, template-match against a pre-rendered
+  library of ASCII glyphs from the patched font at cell pixel
+  size; if similarity > threshold, emit the matched character
+  with fg=ink_mean / bg=bg_mean instead of a 3×5 PUA glyph.
+  Screenshots-with-text would render as actual sharp text
+  rather than block-pixels. Pure font-template matching, no
+  external dependency. Useless / actively bad for natural
+  photos. ~300 lines + library of ~95 ASCII templates. Gate
+  behind `SCROLL_FINEBLOCKS_TEXT=1` or a content-aware
+  heuristic ("is this cell two-tone with sharp edges?"). A
+  previous tesseract-overlay path on mmdc-rendered mermaid PNGs
+  was tried and removed — see [experiments.md](experiments.md);
+  the lesson there was that OCR accuracy at typical render
+  scales wasn't worth the dependency cost. Font-template
+  matching avoids that failure mode by working on a closed
+  glyph set.
+
+## Image rendering
+
+- **Sixel protocol.** Adds support for Konsole, foot, mlterm,
+  WezTerm-with-Sixel-config, xterm built with `--enable-sixel`,
+  recent VTE-based terminals (gnome-terminal etc. *only* if VTE
+  was compiled with sixel — usually not). About 200 lines:
+  index-palette quantize → encode as DCS sequence. Worth doing
+  if any of those terminals become a daily driver.
+
+- **iTerm2 inline-images protocol.** Niche outside iTerm2
+  itself, but trivial to add (~50 lines): base64-encode + DCS
+  escape with `width=Nch,height=Mch`. Cheap insurance for
+  completeness.
+
+- **Braille / octant for further resolution.** ~~Tried adaptive
+  quadrant + braille (commit 902aff7) — perceptually worse than
+  quadrant-only because the visual style mismatch (solid blocks
+  vs dotted braille) read as splotchy noise.~~ The lesson held:
+  visual consistency matters more than raw resolution. Replaced
+  with adaptive quadrant + sextant in commit 46b3f90 — sextants
+  share quadrant's filled-rectangle aesthetic and worked.
+  Braille / octant remain options if octant ever gets broad font
+  support (currently Unicode 16, very limited as of early 2026),
+  but re-attempting them would need a perceptual error metric
+  (CIELAB / CIEDE2000), a strong bias toward the simpler glyph,
+  or source pre-blur to avoid overfitting sampling noise.
+
+- **Half-block fallback as opt-in.** We replaced ▀-only with
+  quadrant glyphs; if some terminal renders quadrants poorly
+  (missing diagonal glyphs, font seam issues), restore the
+  simple ▀ encoder behind `SCROLL_IMG_PROTO=halfblock`.
+  Currently aliased to `blocks` in the env override; only
+  matters if a real regression appears.
+
+- **Cell-aspect knob.** Image height assumes a 2:1 cell aspect
+  (cells twice as tall as wide). Most terminals are close, but
+  unusual fonts or tight line-spacing skew it. Add a theme
+  option `cell_aspect = <float>` (default 2.0) so users can
+  correct per-terminal. Or query DA1/CSI Pt to get pixel cell
+  size at startup — more work, more correct.
+
+- **Markdown image-size syntax.** Some markdown variants accept
+  `![alt](img.png =100x50)` for explicit dimensions. Wire that
+  into `tryRenderBlockImage` so docs can constrain rendered
+  size without a theme change. Useful for big images that
+  should appear small.
+
+- **Image cache.** Currently we re-decode and re-resample images
+  on every rebuild (live reload, theme change, column-count
+  change). Cache by `path → modtime → (cols, rows) → rendered
+  []string` with a small LRU. Most relevant for large
+  PNGs/JPEGs where decode is the bottleneck.
+
+- **HTTP image cache to disk.** `imgproto.Load` re-fetches HTTP
+  images on every render. Add a small on-disk cache keyed by
+  URL + ETag/Last-Modified under `~/.cache/scroll/images/` so
+  live reload doesn't re-download.
+
+## Layout / rendering polish
+
+- **Smarter table splits across column breaks.** We dropped the
+  page-jump-to-avoid-split logic because it left big gaps.
+  Tables now always render in line and split at column
+  boundaries. That works fine, except when the split orphans the
+  header row (header in column N, body in column N+1). Cheap
+  fix: keep header together with at least the first body row by
+  checking remaining space and either splitting later or
+  pushing the table down by 1 row to keep them paired.
+
+- **Other block types inside list items.** Headings, horizontal
+  rules, and tables inside list items still render at column 0
+  instead of indenting to the item's text column. Rare in
+  practice (headings inside list items are odd markdown anyway)
+  but the same `extraIndent()` plumbing that fixed paragraph,
+  blockquote, and code block could extend trivially.
+
+## Nvim preview
+
+- **Mouse-disable scope.** The preview currently sets
+  `vim.o.mouse = ""` globally for the lifetime of the popup,
+  then restores. If you `<C-w>w` to a different nvim window
+  without closing the popup first, you briefly lose mouse there
+  too. Investigate whether nvim has a way to scope `mouse` to a
+  specific window/buffer. If not, accept the trade-off —
+  closing the popup before switching is the obvious workaround.
+
+## Documentation / samples
+
+- **Sixel sample.** If/when sixel lands, extend
+  `testdata/photo-sample.md` with `SCROLL_IMG_PROTO=sixel`
+  instructions for terminals that support it.

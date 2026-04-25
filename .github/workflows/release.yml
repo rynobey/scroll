@@ -1,0 +1,55 @@
+name: release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Generate third-party license bundle
+        run: make licenses
+
+      - name: Build cross-platform binaries
+        run: make release
+
+      - name: Package archives
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF#refs/tags/}"
+          cd bin
+          for f in scroll-*; do
+            # Skip anything that isn't a raw binary (defensive: a re-run
+            # with a non-empty bin/ would otherwise trip over its own
+            # generated archives).
+            case "$f" in *.tar.gz|checksums.txt) continue;; esac
+            arch="${f#scroll-}"             # e.g. linux-amd64
+            pkg="scroll-${tag}-${arch}"
+            mkdir -p "${pkg}"
+            cp "${f}" "${pkg}/scroll"
+            cp ../LICENSE ../README.md "${pkg}/"
+            cp -r ../third_party "${pkg}/third_party"
+            tar czf "${pkg}.tar.gz" "${pkg}"
+            sha256sum "${pkg}.tar.gz" >> "checksums.txt"
+            rm -rf "${pkg}"
+          done
+
+      - name: Create GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            bin/*.tar.gz
+            bin/checksums.txt
+          generate_release_notes: true
+          fail_on_unmatched_files: true

@@ -1,0 +1,1078 @@
+// Package imgproto picks how to draw images at a given cell size.
+//
+// Two categories of "rendering" exist here, with very different
+// fidelity:
+//
+//   - Impression rendering (default). The image is approximated as
+//     a grid of coloured Unicode block glyphs, one per cell, with
+//     the best 2-colour fit per cell chosen by k-means on
+//     sub-pixels. Recognisable but visibly blocky; sub-pixel detail
+//     and small text inside an image won't survive. Both
+//     ProtocolBlocks and ProtocolFineBlocks are impression paths.
+//   - Pixel-accurate rendering via a real terminal graphics
+//     protocol. Currently only Kitty (ProtocolKitty) is wired up,
+//     and it's experimental — opt in via
+//     SCROLL_IMG_PROTO=kitty,fineblocks,blocks.
+//
+// Auto-detection picks ProtocolFineBlocks when the patched font is
+// installed, ProtocolBlocks otherwise. ProtocolKitty is excluded
+// from the auto chain.
+package imgproto
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/base64"
+	"fmt"
+	"image"
+	"image/color"
+	_ "image/gif"  // register decoder for header reads
+	_ "image/jpeg" // register decoder for header reads
+	_ "image/png"  // register decoder for header reads
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"golang.org/x/image/draw"
+)
+
+// Protocol is which terminal-graphics protocol the current TTY
+// supports (or none).
+type Protocol int
+
+const (
+	ProtocolNone Protocol = iota
+	// ProtocolKitty uses the Kitty graphics protocol (covers Kitty,
+	// WezTerm, Ghostty). Currently experimental — only selected when
+	// SCROLL_IMG_PROTO explicitly names it; never picked by
+	// auto-detection.
+	ProtocolKitty
+	// ProtocolBlocks is a no-special-support fallback that draws the
+	// image with Unicode quadrant-block characters (▘ ▝ ▖ ▗ ▀ ▄ ▌ ▐
+	// ▞ ▚ ▙ ▟ ▛ ▜ █ space) and truecolor SGR for the
+	// foreground/background. Each cell encodes 4 sub-pixels (2×2)
+	// chosen as the best 2-color approximation, giving ~4× the
+	// resolution of a plain upper-half-block renderer. Works on any
+	// terminal with 24-bit color and a font that includes the
+	// quadrant glyphs (essentially every modern terminal).
+	ProtocolBlocks
+	// ProtocolFineBlocks renders each cell as one glyph from a
+	// custom Private-Use-Area font built by scripts/font-patcher.py:
+	// 32,768 patterns over a 3×5 sub-pixel grid (15 sub-pixels per
+	// cell, near-square sub-cells, ~2× octant resolution). The font
+	// must be installed and either set as the terminal's primary
+	// font (for Termux's single-font setup) or available via
+	// fontconfig fallback (gnome-terminal etc.). Falls back silently
+	// to ProtocolBlocks if the font isn't installed — codepoints
+	// render as boxes/missing.
+	ProtocolFineBlocks
+)
+
+// Detect picks the first supported image-rendering protocol along a
+// priority chain. The chain is either an explicit preference list
+// given via SCROLL_IMG_PROTO (e.g. "fineblocks,blocks,none") or the
+// auto-detected default chain:
+//
+//   FineBlocks (if the scroll-patched font is installed) →
+//   Blocks (if terminal advertises truecolor) →
+//   None.
+//
+// Kitty is intentionally NOT in the auto chain — it's experimental
+// and only runs when SCROLL_IMG_PROTO explicitly names it.
+//
+// A single protocol name (the old behaviour) is still valid — the
+// chain is just a list of one. Unknown tokens in SCROLL_IMG_PROTO
+// are skipped so a typo or a newly-added protocol name doesn't
+// crash older scroll builds.
+func Detect() Protocol {
+	chain := detectChain()
+	for _, p := range chain {
+		if supported(p) {
+			return p
+		}
+	}
+	return ProtocolNone
+}
+
+// detectChain returns the ordered preference list either from
+// SCROLL_IMG_PROTO or auto-detection. Protocols listed here are
+// CANDIDATES — Detect() still gates each on a runtime supported()
+// check (e.g. FineBlocks only "supported" when the patched font
+// exists on the system).
+func detectChain() []Protocol {
+	if env := os.Getenv("SCROLL_IMG_PROTO"); env != "" {
+		var out []Protocol
+		for _, tok := range strings.Split(env, ",") {
+			switch strings.ToLower(strings.TrimSpace(tok)) {
+			case "kitty":
+				out = append(out, ProtocolKitty)
+			case "fineblocks", "fine":
+				out = append(out, ProtocolFineBlocks)
+			case "blocks", "block", "halfblock", "quadrant":
+				out = append(out, ProtocolBlocks)
+			case "none", "off":
+				out = append(out, ProtocolNone)
+			}
+		}
+		if len(out) > 0 {
+			return out
+		}
+	}
+	// Auto chain:
+	//   FineBlocks (near-native on the block grid)  — if the patched font is installed
+	//   Blocks (always-works truecolor fallback)    — if truecolor
+	//   None                                        — final fallback
+	//
+	// Kitty is experimental and excluded from auto-detection; opt
+	// in via SCROLL_IMG_PROTO=kitty.
+	//
+	// The `supported()` check in Detect gates each candidate on
+	// runtime preconditions (fc-match for FineBlocks, COLORTERM/TERM
+	// for Blocks), so an entry here that isn't usable is simply
+	// skipped.
+	var out []Protocol
+	out = append(out, ProtocolFineBlocks)
+	if isTruecolor() {
+		out = append(out, ProtocolBlocks)
+	}
+	out = append(out, ProtocolNone)
+	return out
+}
+
+// supported reports whether protocol p can actually render on the
+// current host. Used to skip protocols in the preference chain that
+// the user asked for but whose preconditions aren't met.
+func supported(p Protocol) bool {
+	switch p {
+	case ProtocolNone:
+		return true
+	case ProtocolKitty:
+		return kittyEnv()
+	case ProtocolBlocks:
+		return isTruecolor()
+	case ProtocolFineBlocks:
+		return fineBlocksFontInstalled() && isTruecolor()
+	}
+	return false
+}
+
+// kittyEnv returns true when the terminal declares Kitty-graphics
+// support via one of the well-known env markers.
+func kittyEnv() bool {
+	if os.Getenv("KITTY_WINDOW_ID") != "" {
+		return true
+	}
+	if strings.Contains(strings.ToLower(os.Getenv("TERM")), "kitty") {
+		return true
+	}
+	switch os.Getenv("TERM_PROGRAM") {
+	case "WezTerm", "ghostty":
+		return true
+	}
+	return os.Getenv("GHOSTTY_RESOURCES_DIR") != ""
+}
+
+// fineBlocksFontInstalled probes fontconfig to decide whether the
+// scroll-patched font (DejaVu Sans Mono Scroll or whichever suffix
+// the patcher used) is available to serve PUA-B codepoints. Result
+// is cached — fc-match is cheap but not free, and the answer
+// doesn't change over a scroll session.
+var (
+	fbFontOnce    sync.Once
+	fbFontPresent bool
+)
+
+func fineBlocksFontInstalled() bool {
+	fbFontOnce.Do(func() {
+		// Ask fontconfig: which font would render a codepoint in
+		// our PUA-B range? 0x100001 is the first PUA-B codepoint
+		// used by the patcher for pattern=1.
+		//
+		// Wrap in a short-timeout context so a hung fc-match
+		// (rare but possible if the fontconfig cache is being
+		// regenerated) can't wedge scroll's startup.
+		ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, "fc-match", ":charset=100001", "family")
+		out, err := cmd.Output()
+		if err != nil {
+			return
+		}
+		// The patcher names its output "… Scroll" (see
+		// scripts/font-patcher.py --name-suffix). Accept any font
+		// whose family ends in "Scroll" so users can patch with a
+		// different base font.
+		name := strings.TrimSpace(string(out))
+		if strings.HasSuffix(name, "Scroll") {
+			fbFontPresent = true
+		}
+	})
+	return fbFontPresent
+}
+
+// isTruecolor reports whether the terminal advertises 24-bit color
+// support. The vast majority of modern terminals do — this is the
+// gate for the blocks fallback.
+func isTruecolor() bool {
+	switch strings.ToLower(os.Getenv("COLORTERM")) {
+	case "truecolor", "24bit":
+		return true
+	}
+	if t := os.Getenv("TERM"); t != "" {
+		// xterm-256color is the conventional value on Linux desktops
+		// and almost all such terminals support truecolor in practice.
+		// Conservative: also accept any "*-direct" variant which is the
+		// terminfo convention for direct-color.
+		if strings.Contains(t, "direct") {
+			return true
+		}
+		if strings.Contains(t, "256color") {
+			return true
+		}
+	}
+	return false
+}
+
+// Image is a loaded image ready for rendering: raw bytes (whatever
+// format the file was, no re-encoding) plus its native pixel
+// dimensions for sizing math.
+type Image struct {
+	Data    []byte
+	WidthPx int
+	HeightPx int
+}
+
+// Load fetches and measures an image from a local path or http(s)
+// URL. Relative local paths resolve against baseDir. Returns nil
+// without error when the path is empty or scheme is unsupported.
+func Load(target, baseDir string) (*Image, error) {
+	if target == "" {
+		return nil, nil
+	}
+	var data []byte
+	var err error
+	switch {
+	case strings.HasPrefix(target, "http://") || strings.HasPrefix(target, "https://"):
+		data, err = fetchHTTP(target)
+	case strings.HasPrefix(target, "file://"):
+		data, err = os.ReadFile(strings.TrimPrefix(target, "file://"))
+	default:
+		path := target
+		if !filepath.IsAbs(path) {
+			path = filepath.Join(baseDir, target)
+		}
+		data, err = os.ReadFile(path)
+	}
+	if err != nil {
+		return nil, err
+	}
+	cfg, _, err := image.DecodeConfig(strings.NewReader(string(data)))
+	if err != nil {
+		return nil, err
+	}
+	return &Image{Data: data, WidthPx: cfg.Width, HeightPx: cfg.Height}, nil
+}
+
+// Render produces one string per terminal row, ready to drop into a
+// canvas. For Kitty, the first row holds the entire escape (which
+// uses C=1 to leave the cursor in place) and subsequent rows are
+// empty — the canvas's row newlines advance the cursor past the
+// image. For blocks / fineblocks, every row contains its own
+// truecolor-styled run of glyphs. Returns nil if the protocol is
+// unsupported or the image can't be rendered.
+func Render(img *Image, cols, rows int, proto Protocol) []string {
+	if img == nil || cols <= 0 || rows <= 0 {
+		return nil
+	}
+	switch proto {
+	case ProtocolKitty:
+		out := make([]string, rows)
+		out[0] = kittyEscape(img.Data, cols, rows)
+		return out
+	case ProtocolBlocks:
+		return quadrantLines(img, cols, rows)
+	case ProtocolFineBlocks:
+		return fineBlockLines(img, cols, rows)
+	}
+	return nil
+}
+
+// CellsFor decides how many cells the image should occupy given the
+// available width in cells. cellAspect is the cell's height/width
+// ratio (typically ~2.0 — cells are taller than they are wide).
+// Caps height at maxRows so a portrait image doesn't dominate the
+// viewport.
+func CellsFor(img *Image, availCols, maxRows int, cellAspect float64) (cols, rows int) {
+	if img == nil || availCols <= 0 || img.WidthPx <= 0 || img.HeightPx <= 0 {
+		return 0, 0
+	}
+	if cellAspect <= 0 {
+		cellAspect = 2.0
+	}
+	if maxRows <= 0 {
+		maxRows = 30
+	}
+	cols = availCols
+	// Image's aspect ratio in pixels is W/H. To convert to cell
+	// dimensions, divide rows by cellAspect (since each cell is
+	// cellAspect× as tall as wide).
+	rows = int(float64(cols) * float64(img.HeightPx) / float64(img.WidthPx) / cellAspect)
+	if rows < 1 {
+		rows = 1
+	}
+	if rows > maxRows {
+		rows = maxRows
+		// Recompute cols to preserve aspect ratio when capped.
+		cols = int(float64(rows) * float64(img.WidthPx) / float64(img.HeightPx) * cellAspect)
+		if cols < 1 {
+			cols = 1
+		}
+		if cols > availCols {
+			cols = availCols
+		}
+	}
+	return cols, rows
+}
+
+// kittyEscape builds a Kitty graphics escape that places the image
+// at the cursor without advancing it (C=1). For images larger than
+// kittyChunkSize bytes of base64 the data is sent in chunks per the
+// protocol's `m=1`/`m=0` continuation flag.
+func kittyEscape(data []byte, cols, rows int) string {
+	const chunkSize = 4096
+	b64 := base64.StdEncoding.EncodeToString(data)
+
+	var b strings.Builder
+	first := true
+	for len(b64) > 0 {
+		var chunk string
+		more := 0
+		if len(b64) > chunkSize {
+			chunk = b64[:chunkSize]
+			b64 = b64[chunkSize:]
+			more = 1
+		} else {
+			chunk = b64
+			b64 = ""
+		}
+		if first {
+			// f=100 PNG/auto-detect; a=T transmit+display;
+			// c=cols, r=rows scale image to that cell box;
+			// C=1 don't move cursor after placement.
+			fmt.Fprintf(&b, "\x1b_Gf=100,a=T,c=%d,r=%d,C=1,m=%d;%s\x1b\\", cols, rows, more, chunk)
+			first = false
+		} else {
+			fmt.Fprintf(&b, "\x1b_Gm=%d;%s\x1b\\", more, chunk)
+		}
+	}
+	out := b.String()
+	if os.Getenv("TMUX") != "" {
+		out = wrapTmux(out)
+	}
+	return out
+}
+
+// blockCandidate is one glyph the adaptive selector evaluates per
+// cell: a UTF-8 string plus a 12-bit pattern marking which of the
+// 12 sub-pixels in a 2×6 grid are "on" (foreground). The 2×6 grid
+// is the LCM of quadrant's 2×2 layout and sextant's 2×3 layout, so
+// both glyph families can be evaluated against the same sub-pixel
+// samples and their errors are directly comparable.
+//
+// Bit layout (sx ∈ {0,1}, sy ∈ {0..5}): bit (sy*2 + sx).
+type blockCandidate struct {
+	glyph   string
+	pattern uint16
+}
+
+// blockCandidates is the union of every glyph the adaptive blocks
+// renderer considers per cell:
+//
+//   - 16 quadrant glyphs (▘ ▝ ▖ ▗ ▌ ▐ ▀ ▄ ▙ ▟ ▛ ▜ ▞ ▚ space █),
+//     each region covering 3 vertically-adjacent sub-pixels
+//   - 60 sextant glyphs (the 2×3 patterns whose 12-bit projection
+//     isn't already expressible by a quadrant glyph; the four
+//     overlapping cases — space, █, ▌, ▐ — keep their quadrant
+//     codepoint)
+//
+// Sextant glyphs share the same filled-rectangle visual style as
+// quadrant (just at finer subdivision and more-square sub-cells —
+// 1.33:1 vs 2:1 in a typical terminal), so adaptive selection
+// across the union doesn't introduce the visual-style mismatch
+// that killed the earlier quadrant + braille experiment.
+//
+// Quadrants come first so on exact ties the simpler glyph wins —
+// flat regions stay quadrant, finer subdivision only appears where
+// it's a strictly better fit.
+var blockCandidates []blockCandidate
+
+func init() {
+	quadrantGlyphs := [16]string{
+		" ", "▗", "▖", "▄",
+		"▝", "▐", "▞", "▟",
+		"▘", "▚", "▌", "▙",
+		"▀", "▜", "▛", "█",
+	}
+	// Each quadrant covers 3 vertically-adjacent sub-pixels in the
+	// 2×6 LCM grid: the top half of a column (sy ∈ {0,1,2}) or the
+	// bottom half (sy ∈ {3,4,5}).
+	quadrantMask := func(q int) uint16 {
+		var m uint16
+		if q&8 != 0 { // TL → (0,0) (0,1) (0,2)
+			m |= 1<<0 | 1<<2 | 1<<4
+		}
+		if q&4 != 0 { // TR → (1,0) (1,1) (1,2)
+			m |= 1<<1 | 1<<3 | 1<<5
+		}
+		if q&2 != 0 { // BL → (0,3) (0,4) (0,5)
+			m |= 1<<6 | 1<<8 | 1<<10
+		}
+		if q&1 != 0 { // BR → (1,3) (1,4) (1,5)
+			m |= 1<<7 | 1<<9 | 1<<11
+		}
+		return m
+	}
+	used := make(map[uint16]bool)
+	for q := 0; q < 16; q++ {
+		mask := quadrantMask(q)
+		blockCandidates = append(blockCandidates, blockCandidate{glyph: quadrantGlyphs[q], pattern: mask})
+		used[mask] = true
+	}
+
+	// Each sextant covers 2 vertically-adjacent sub-pixels: top
+	// (sy ∈ {0,1}), middle (sy ∈ {2,3}), or bottom (sy ∈ {4,5}).
+	// Sextant bit layout (Unicode "BLOCK SEXTANT-N" naming):
+	//   bit 0 = TL  bit 1 = TR
+	//   bit 2 = ML  bit 3 = MR
+	//   bit 4 = BL  bit 5 = BR
+	sextantMask := func(s int) uint16 {
+		var m uint16
+		if s&1 != 0 { // TL → (0,0) (0,1)
+			m |= 1<<0 | 1<<2
+		}
+		if s&2 != 0 { // TR → (1,0) (1,1)
+			m |= 1<<1 | 1<<3
+		}
+		if s&4 != 0 { // ML → (0,2) (0,3)
+			m |= 1<<4 | 1<<6
+		}
+		if s&8 != 0 { // MR → (1,2) (1,3)
+			m |= 1<<5 | 1<<7
+		}
+		if s&16 != 0 { // BL → (0,4) (0,5)
+			m |= 1<<8 | 1<<10
+		}
+		if s&32 != 0 { // BR → (1,4) (1,5)
+			m |= 1<<9 | 1<<11
+		}
+		return m
+	}
+	for s := 0; s < 64; s++ {
+		mask := sextantMask(s)
+		if used[mask] {
+			continue // overlapping case (space, ▌, ▐, █) — keep the quadrant codepoint
+		}
+		blockCandidates = append(blockCandidates, blockCandidate{
+			glyph:   sextantGlyph(s),
+			pattern: mask,
+		})
+	}
+}
+
+// sextantGlyph returns the UTF-8 codepoint for sextant pattern s
+// (6-bit). Patterns 0, 21, 42, 63 are "borrowed" from existing
+// block elements (space, ▌, ▐, █); the other 60 live in the
+// "Symbols for Legacy Computing" block at U+1FB00..U+1FB3B.
+func sextantGlyph(s int) string {
+	switch s {
+	case 0:
+		return " "
+	case 21:
+		return "▌"
+	case 42:
+		return "▐"
+	case 63:
+		return "█"
+	}
+	offset := s - 1
+	if s > 21 {
+		offset--
+	}
+	if s > 42 {
+		offset--
+	}
+	return string(rune(0x1FB00 + offset))
+}
+
+// quadrantLines decodes img's bytes, resamples to a (cols*2 ×
+// rows*6) sub-pixel grid, and emits one terminal row per output
+// line. Each cell evaluates the union of quadrant + sextant
+// candidates against its 12 sub-pixels: per candidate, split
+// sub-pixels into "on" / "off" groups, take the per-channel mean
+// of each group as fg/bg, sum the squared RGB distance to the
+// originals. Lowest-error candidate wins, with quadrants preferred
+// on ties (visually consistent with flat regions).
+//
+// Sextant's 2×3 sub-cells are more square than quadrant's 2×2
+// (~1.33:1 vs 2:1 in a typical terminal), so fine details render
+// with less anisotropic distortion. The overall image rectangle
+// in cells is unchanged; what improves is per-sub-pixel fidelity.
+func quadrantLines(img *Image, cols, rows int) []string {
+	src, _, err := image.Decode(bytes.NewReader(img.Data))
+	if err != nil {
+		return nil
+	}
+	dst := image.NewRGBA(image.Rect(0, 0, cols*2, rows*6))
+	draw.ApproxBiLinear.Scale(dst, dst.Bounds(), src, src.Bounds(), draw.Over, nil)
+
+	out := make([]string, rows)
+	var b strings.Builder
+	for y := 0; y < rows; y++ {
+		b.Reset()
+		var prevGlyph string
+		var prevFg, prevBg color.RGBA
+		havePrev := false
+		for x := 0; x < cols; x++ {
+			var sub [12]color.RGBA
+			for sy := 0; sy < 6; sy++ {
+				for sx := 0; sx < 2; sx++ {
+					sub[sy*2+sx] = dst.RGBAAt(x*2+sx, y*6+sy)
+				}
+			}
+			glyph, fg, bg := bestBlock(sub)
+			if !havePrev || glyph != prevGlyph || fg != prevFg || bg != prevBg {
+				fmt.Fprintf(&b, "\x1b[38;2;%d;%d;%d;48;2;%d;%d;%dm",
+					fg.R, fg.G, fg.B,
+					bg.R, bg.G, bg.B)
+				prevGlyph, prevFg, prevBg, havePrev = glyph, fg, bg, true
+			}
+			b.WriteString(glyph)
+		}
+		b.WriteString("\x1b[0m")
+		out[y] = b.String()
+	}
+	return out
+}
+
+// bestBlock evaluates every blockCandidate against the 12
+// sub-pixels of a cell. For each candidate's bit pattern: split
+// sub-pixels into "on" / "off" groups, take the per-channel mean
+// of each group as the candidate's foreground / background, sum
+// the squared RGB distance between each sub-pixel and its
+// assigned mean. Returns the glyph + colours of the candidate
+// with the minimum total error.
+func bestBlock(sub [12]color.RGBA) (glyph string, fg, bg color.RGBA) {
+	bestErr := -1
+	for _, c := range blockCandidates {
+		var fr, fgN, fb, br, bgN, bb int
+		var nOn, nOff int
+		for i := 0; i < 12; i++ {
+			if c.pattern&(1<<i) != 0 {
+				fr += int(sub[i].R)
+				fgN += int(sub[i].G)
+				fb += int(sub[i].B)
+				nOn++
+			} else {
+				br += int(sub[i].R)
+				bgN += int(sub[i].G)
+				bb += int(sub[i].B)
+				nOff++
+			}
+		}
+		var fgC, bgC color.RGBA
+		fgC.A, bgC.A = 255, 255
+		if nOn > 0 {
+			fgC.R = uint8(fr / nOn)
+			fgC.G = uint8(fgN / nOn)
+			fgC.B = uint8(fb / nOn)
+		}
+		if nOff > 0 {
+			bgC.R = uint8(br / nOff)
+			bgC.G = uint8(bgN / nOff)
+			bgC.B = uint8(bb / nOff)
+		}
+		err := 0
+		for i := 0; i < 12; i++ {
+			ref := bgC
+			if c.pattern&(1<<i) != 0 {
+				ref = fgC
+			}
+			dr := int(sub[i].R) - int(ref.R)
+			dg := int(sub[i].G) - int(ref.G)
+			db := int(sub[i].B) - int(ref.B)
+			err += dr*dr + dg*dg + db*db
+		}
+		if bestErr < 0 || err < bestErr {
+			bestErr = err
+			glyph = c.glyph
+			fg = fgC
+			bg = bgC
+		}
+	}
+	return glyph, fg, bg
+}
+
+// fineBlocksCols / fineBlocksRows are the sub-pixel grid the patched
+// font ships glyphs for. Must match scripts/font-patcher.py's
+// --grid argument (default 3x5). The encoder hard-codes 3×5 — a
+// different grid would need a different PUA layout and a matching
+// rebuild of the patched font.
+const (
+	fineBlocksCols = 3
+	fineBlocksRows = 5
+)
+
+// fineBlocksPUABase is the first PUA codepoint the patcher uses.
+// Pattern N maps to fineBlocksPUABase + N for non-trivial patterns
+// (0 maps to space, the all-on pattern maps to █).
+//
+// Uses Plane 16 (PUA-B, U+100000+) rather than Plane 15 (PUA-A,
+// U+F0000+) because Nerd Fonts use PUA-A heavily for icons; if we
+// shipped at U+F0000 and the user had Nerd Fonts installed,
+// fontconfig fallback might pick the Nerd Font over ours for our
+// codepoints, replacing sub-pixel glyphs with random icons. PUA-B
+// is essentially clean across common font installations. Must
+// match the patcher's --pua-base default (0x100000).
+const fineBlocksPUABase = 0x100000
+
+// fineBlockLines decodes img's bytes, resamples to a (cols *
+// fineBlocksCols × rows * fineBlocksRows) sub-pixel grid, and uses
+// 2-means clustering on each cell's sub-pixels to find the best
+// 2-colour split. The resulting fg/bg + on/off bitmask emits as one
+// PUA codepoint (mapped by the patched font to a glyph that fills
+// exactly those sub-cells).
+//
+// Requires the patched font installed and visible to the terminal —
+// either as the primary font (Termux) or via fontconfig fallback
+// (gnome-terminal etc.). When the font isn't installed, the PUA
+// codepoints render as missing-glyph boxes.
+func fineBlockLines(img *Image, cols, rows int) []string {
+	src, _, err := image.Decode(bytes.NewReader(img.Data))
+	if err != nil {
+		return nil
+	}
+	// Multisample: 2× the sub-pixel grid dimensions, so each of the
+	// 15 sub-pixels samples a 2×2 block of source pixels that gets
+	// averaged.
+	const msX = 2
+	const msY = 2
+	gridW := cols * fineBlocksCols * msX
+	gridH := rows * fineBlocksRows * msY
+	dst := image.NewRGBA(image.Rect(0, 0, gridW, gridH))
+	// ApproxBiLinear instead of CatmullRom: CatmullRom was chosen
+	// earlier specifically for its smoothing — to suppress per-cell
+	// boundary tiles in flat regions. But the smoothing also
+	// flattens subtle source colour variation that the user wants
+	// preserved. With the lsb-bug fix, those tiles render
+	// consistently anyway. Bilinear keeps small colour changes
+	// visible without the cube-spline ringing that NearestNeighbor
+	// would introduce.
+	draw.ApproxBiLinear.Scale(dst, dst.Bounds(), src, src.Bounds(), draw.Over, nil)
+
+	// Sample the whole image into a sub-pixel buffer up-front so
+	// error diffusion (Floyd-Steinberg) can push residuals to
+	// neighbouring sub-pixels — including across cell boundaries.
+	// Buffer is float to avoid quantisation accumulating over many
+	// diffusion steps.
+	spW := cols * fineBlocksCols
+	spH := rows * fineBlocksRows
+	sp := make([]float64, spW*spH*3) // RGB planes interleaved per sub-pixel
+	for sy := 0; sy < spH; sy++ {
+		for sx := 0; sx < spW; sx++ {
+			var r, g, bCh, n int
+			baseX := sx * msX
+			baseY := sy * msY
+			for dy := 0; dy < msY; dy++ {
+				for dx := 0; dx < msX; dx++ {
+					p := dst.RGBAAt(baseX+dx, baseY+dy)
+					r += int(p.R)
+					g += int(p.G)
+					bCh += int(p.B)
+					n++
+				}
+			}
+			idx := (sy*spW + sx) * 3
+			sp[idx+0] = float64(r / n)
+			sp[idx+1] = float64(g / n)
+			sp[idx+2] = float64(bCh / n)
+		}
+	}
+
+	// Palette quantisation (global and regional) was prototyped here
+	// and empirically produced higher-contrast textured output, not
+	// smoother gradients. Root cause: palette is a quantising tool;
+	// it binnifies colours, which SHARPENS boundaries between
+	// neighbouring cells that land in different bins. The inter-cell
+	// step artefact isn't caused by too-many-colours, it's caused by
+	// per-cell k-means independently picking slightly different
+	// colour pairs for adjacent cells that SHOULD coordinate.
+	// Fix would need cross-cell coordination at encoding time, not
+	// post-hoc quantisation.
+
+	// diffuse pushes (er, eg, eb) residual into sp[sy,sx] using
+	// Floyd-Steinberg's four-neighbour weights. w is the fractional
+	// weight for this neighbour (1/16 scale — caller multiplies).
+	// Bounds-checked; out-of-range drops silently.
+	diffuse := func(sx, sy int, er, eg, eb, w float64) {
+		if sx < 0 || sx >= spW || sy < 0 || sy >= spH {
+			return
+		}
+		idx := (sy*spW + sx) * 3
+		sp[idx+0] += er * w
+		sp[idx+1] += eg * w
+		sp[idx+2] += eb * w
+	}
+	clamp := func(v float64) uint8 {
+		if v < 0 {
+			return 0
+		}
+		if v > 255 {
+			return 255
+		}
+		return uint8(v)
+	}
+
+	// Collect per-cell results into 2D buffers. After the main loop
+	// runs k-means + glyph selection for every cell, we optionally
+	// run F4 (cross-cell colour smoothing) before serialising.
+	cellGlyphs := make([][]string, rows)
+	cellFg := make([][]color.RGBA, rows)
+	cellBg := make([][]color.RGBA, rows)
+	for y := range cellGlyphs {
+		cellGlyphs[y] = make([]string, cols)
+		cellFg[y] = make([]color.RGBA, cols)
+		cellBg[y] = make([]color.RGBA, cols)
+	}
+
+	for y := 0; y < rows; y++ {
+		for x := 0; x < cols; x++ {
+			var sub [fineBlocksCols * fineBlocksRows]color.RGBA
+			for sy := 0; sy < fineBlocksRows; sy++ {
+				for sx := 0; sx < fineBlocksCols; sx++ {
+					gx := x*fineBlocksCols + sx
+					gy := y*fineBlocksRows + sy
+					idx := (gy*spW + gx) * 3
+					sub[sy*fineBlocksCols+sx] = color.RGBA{
+						R: clamp(sp[idx+0]),
+						G: clamp(sp[idx+1]),
+						B: clamp(sp[idx+2]),
+						A: 255,
+					}
+				}
+			}
+			pattern, fg, bg := bestFineBlock(sub[:])
+			// Residual: sum of squared perceptual distance between
+			// each sub-pixel's sampled colour and the colour it will
+			// render as (fg or bg per pattern bit). Low residual =
+			// the 2-colour split fits the cell well. High residual =
+			// the cell had 3+ distinct clusters or a genuine
+			// gradient that 2 colours can't express.
+			var residual int
+			for i, sp := range sub {
+				if pattern&(1<<i) != 0 {
+					residual += dist2(sp, fg)
+				} else {
+					residual += dist2(sp, bg)
+				}
+			}
+			fbDebugLogPattern(pattern, residual)
+			// A2: Floyd-Steinberg error diffusion. For each
+			// sub-pixel in this cell, compute the residual between
+			// what we actually sampled (sub[i]) and what will render
+			// (fg when "on" in pattern, bg when "off"), then
+			// distribute that residual to the four FS neighbours in
+			// the global sub-pixel grid. Residuals propagate across
+			// cell boundaries, so downstream cells' k-means sees
+			// pre-corrected samples.
+			for sy := 0; sy < fineBlocksRows; sy++ {
+				for sx := 0; sx < fineBlocksCols; sx++ {
+					i := sy*fineBlocksCols + sx
+					actual := sub[i]
+					var rendered color.RGBA
+					if pattern&(1<<i) != 0 {
+						rendered = fg
+					} else {
+						rendered = bg
+					}
+					er := float64(actual.R) - float64(rendered.R)
+					eg := float64(actual.G) - float64(rendered.G)
+					eb := float64(actual.B) - float64(rendered.B)
+					gx := x*fineBlocksCols + sx
+					gy := y*fineBlocksRows + sy
+					// FS weights: right 7/16, BL 3/16, B 5/16, BR 1/16.
+					diffuse(gx+1, gy, er, eg, eb, 7.0/16)
+					diffuse(gx-1, gy+1, er, eg, eb, 3.0/16)
+					diffuse(gx, gy+1, er, eg, eb, 5.0/16)
+					diffuse(gx+1, gy+1, er, eg, eb, 1.0/16)
+				}
+			}
+			cellGlyphs[y][x] = string(rune(fineBlocksPUABase + int(pattern)))
+			cellFg[y][x] = fg
+			cellBg[y][x] = bg
+		}
+	}
+
+	// Serialise 2D cell buffers into per-row SGR-styled strings.
+	out := make([]string, rows)
+	var b strings.Builder
+	for y := 0; y < rows; y++ {
+		b.Reset()
+		var prevGlyph string
+		var prevFg, prevBg color.RGBA
+		havePrev := false
+		for x := 0; x < cols; x++ {
+			glyph := cellGlyphs[y][x]
+			fg := cellFg[y][x]
+			bg := cellBg[y][x]
+			if !havePrev || glyph != prevGlyph || fg != prevFg || bg != prevBg {
+				fmt.Fprintf(&b, "\x1b[38;2;%d;%d;%d;48;2;%d;%d;%dm",
+					fg.R, fg.G, fg.B,
+					bg.R, bg.G, bg.B)
+				prevGlyph, prevFg, prevBg, havePrev = glyph, fg, bg, true
+			}
+			b.WriteString(glyph)
+		}
+		b.WriteString("\x1b[0m")
+		out[y] = b.String()
+	}
+	fbDebugFlush()
+	return out
+}
+
+
+// fbDebugLogPattern appends one pattern-ID per line to the file
+// named in SCROLL_FB_DEBUG_PATTERNS. Disabled (zero cost) when the
+// env var is empty. Used to profile which patterns real images
+// actually exercise: run scroll against a corpus with the env var
+// set, aggregate the log, analyse the histogram.
+var (
+	fbDebugOnce sync.Once
+	fbDebugBuf  *bufio.Writer
+	fbDebugMu   sync.Mutex
+	fbDebugOff  bool
+)
+
+func fbDebugLogPattern(pattern uint32, residual int) {
+	if fbDebugOff {
+		return
+	}
+	fbDebugOnce.Do(func() {
+		path := os.Getenv("SCROLL_FB_DEBUG_PATTERNS")
+		if path == "" {
+			fbDebugOff = true
+			return
+		}
+		f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
+		if err != nil {
+			fbDebugOff = true
+			return
+		}
+		// Process holds the fd for its lifetime; OS closes on exit.
+		// Buffer is flushed at the end of each fineBlockLines call.
+		fbDebugBuf = bufio.NewWriter(f)
+	})
+	if fbDebugOff {
+		return
+	}
+	fbDebugMu.Lock()
+	fmt.Fprintf(fbDebugBuf, "%x\t%d\n", pattern, residual)
+	fbDebugMu.Unlock()
+}
+
+// fbDebugFlush flushes the buffered pattern log. Safe to call at
+// any time; callers that run many scroll invocations may want to
+// trigger this before exit. We also register an atexit-equivalent
+// via a finalizer elsewhere — but since scroll is a short-lived
+// process, deferring flush to process exit via runtime would add
+// complexity. Instead we flush periodically and at end of each
+// fineBlockLines call (cheap bufio.Flush).
+func fbDebugFlush() {
+	if fbDebugOff || fbDebugBuf == nil {
+		return
+	}
+	fbDebugMu.Lock()
+	_ = fbDebugBuf.Flush()
+	fbDebugMu.Unlock()
+}
+
+// bestFineBlock runs k-means with k=2 on the sub-pixels of a cell
+// to find the optimal 2-colour split. Returns the on/off bitmask
+// (bit `sy*fineBlocksCols + sx` is set when sub-pixel (sx,sy) is
+// "on"), plus the foreground/background means.
+//
+// k-means converges in 3-5 iterations for typical cells; we cap at
+// 8 to bound cost. Initial centroids are the brightest and darkest
+// sub-pixel by sum-of-channels (a cheap heuristic that gives
+// reasonable starting clusters for natural images).
+//
+// Low-variance fast path: when the brightest and darkest sub-pixels
+// are close in colour (no real bimodal split), render the cell as a
+// single solid colour instead of forcing a 2-cluster fit. Without
+// this, adjacent cells in flat regions land on slightly different
+// fg/bg pairs and the cell-boundary grid becomes visible inside
+// what should be smooth gradients. Threshold is squared RGB
+// distance — chosen empirically; ~30 per channel is invisible to
+// the eye in adjacent cells.
+func bestFineBlock(sub []color.RGBA) (pattern uint32, fg, bg color.RGBA) {
+	n := len(sub)
+	if n == 0 {
+		return 0, color.RGBA{A: 255}, color.RGBA{A: 255}
+	}
+	// Pick brightest/darkest as initial centroids.
+	maxIdx, minIdx := 0, 0
+	maxSum, minSum := -1, 1<<31-1
+	for i, p := range sub {
+		s := int(p.R) + int(p.G) + int(p.B)
+		if s > maxSum {
+			maxSum, maxIdx = s, i
+		}
+		if s < minSum {
+			minSum, minIdx = s, i
+		}
+	}
+	fg, bg = sub[maxIdx], sub[minIdx]
+	fg.A, bg.A = 255, 255
+
+	// Removed: low-variance fast path that collapsed cells to solid
+	// mean when fg/bg were within ~50 per channel. The intent was
+	// to suppress per-cell-boundary tiles in flat regions, but it
+	// also erased every legitimate subtle colour variation in the
+	// source. With the lsb bug fixed and proper PUA glyph rendering
+	// everywhere, even very-similar fg/bg pairs render as a textured
+	// cell that matches neighbouring cells smoothly. Preserve all
+	// source colour information by always running the full k-means
+	// split.
+
+	// k-means iterations.
+	var nOn, nOff int
+	for iter := 0; iter < 8; iter++ {
+		var fr, fgN, fb, br, bgN, bb int
+		nOn, nOff = 0, 0
+		var newPattern uint32
+		for i, p := range sub {
+			df := dist2(p, fg)
+			db := dist2(p, bg)
+			if df <= db {
+				newPattern |= 1 << i
+				fr += int(p.R)
+				fgN += int(p.G)
+				fb += int(p.B)
+				nOn++
+			} else {
+				br += int(p.R)
+				bgN += int(p.G)
+				bb += int(p.B)
+				nOff++
+			}
+		}
+		converged := iter > 0 && newPattern == pattern
+		pattern = newPattern
+		var newFg, newBg color.RGBA
+		newFg.A, newBg.A = 255, 255
+		if nOn > 0 {
+			newFg.R = uint8(fr / nOn)
+			newFg.G = uint8(fgN / nOn)
+			newFg.B = uint8(fb / nOn)
+		} else {
+			newFg = fg
+		}
+		if nOff > 0 {
+			newBg.R = uint8(br / nOff)
+			newBg.G = uint8(bgN / nOff)
+			newBg.B = uint8(bb / nOff)
+		} else {
+			newBg = bg
+		}
+		fg, bg = newFg, newBg
+		if converged {
+			break
+		}
+	}
+
+	// Previously had a minority-cluster guard here that collapsed
+	// cells where one cluster held <3 sub-pixels into a solid
+	// majority-mean colour. The intent was to suppress edge
+	// anti-aliasing fringes that drew tiny dark patches in moon
+	// cells. But it also erased every legitimately-fine bright
+	// feature — stars (1-2 sub-pixel bright dots on dark sky), thin
+	// edges, small details. With the lsb-bug fix in place the AA
+	// fringes are mostly handled by k-means landing on near-equal
+	// fg/bg pairs (still drawn through the patched PUA glyph; if
+	// fg ≈ bg the cell looks uniform regardless of pattern).
+	_ = nOn
+	_ = nOff
+	return pattern, fg, bg
+}
+
+// dist2 is a perceptual squared distance in RGB (alpha ignored).
+//
+// Rec.709 luma weights (0.2126 R, 0.7152 G, 0.0722 B) dominate the
+// term, with reduced-weight chroma-like deltas added so a pure
+// colour shift at constant luma still produces a non-zero distance.
+// Integer arithmetic: per-channel factors are 8-bit fixed-point
+// (×256), squared deltas stay within int bounds (255² * 256 ≈ 16.6M
+// per channel × 3 channels ≈ 50M, well inside int32).
+//
+// Used to cluster sub-pixels in bestFineBlock. The previous RGB
+// Euclidean distance weighted blue changes as much as green, which
+// sent k-means off into luminance-insensitive splits on foliage and
+// skin tones. Luma-weighted distance keeps the 2-colour split
+// aligned with perceived brightness boundaries instead.
+func dist2(a, b color.RGBA) int {
+	dr := int(a.R) - int(b.R)
+	dg := int(a.G) - int(b.G)
+	db := int(a.B) - int(b.B)
+	// Rec.709 luma delta in fixed-point (scaled ×256, so 0.2126 ≈
+	// 54, 0.7152 ≈ 183, 0.0722 ≈ 19 — sum = 256).
+	dy := (54*dr + 183*dg + 19*db) / 256
+	// Chroma-ish deltas: R-Y and B-Y. Downweight relative to luma
+	// (factor 2 vs 4 below) because eye is less sensitive to chroma.
+	dcr := dr - dy
+	dcb := db - dy
+	return 4*dy*dy + dcr*dcr + dcb*dcb
+}
+
+// wrapTmux wraps an arbitrary terminal escape so tmux's
+// allow-passthrough machinery hands it through to the outer
+// terminal. Each ESC inside the payload is doubled, and the whole
+// thing is bracketed with ESC P tmux ; … ESC \. Requires the user to
+// have `set -g allow-passthrough on` in tmux.conf.
+func wrapTmux(s string) string {
+	doubled := strings.ReplaceAll(s, "\x1b", "\x1b\x1b")
+	return "\x1bPtmux;\x1b" + doubled + "\x1b\\"
+}
+
+// fetchHTTP downloads target with a short timeout. Used for image
+// links with http(s) schemes.
+func fetchHTTP(target string) ([]byte, error) {
+	cl := &http.Client{Timeout: 5 * time.Second}
+	resp, err := cl.Get(target)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		return nil, fmt.Errorf("http %d", resp.StatusCode)
+	}
+	const maxBytes = 10 * 1024 * 1024
+	buf := make([]byte, 0, 64*1024)
+	tmp := make([]byte, 32*1024)
+	for {
+		n, err := resp.Body.Read(tmp)
+		if n > 0 {
+			buf = append(buf, tmp[:n]...)
+			if len(buf) > maxBytes {
+				return nil, fmt.Errorf("image > %dMB", maxBytes/1024/1024)
+			}
+		}
+		if err != nil {
+			break
+		}
+	}
+	return buf, nil
+}

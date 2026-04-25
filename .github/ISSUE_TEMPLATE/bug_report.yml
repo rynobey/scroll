@@ -1,0 +1,71 @@
+name: Bug report
+description: Something doesn't work the way it should.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to file a report.
+        Before submitting, please check existing issues so we
+        don't duplicate effort.
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: Briefly describe the unexpected behaviour.
+      placeholder: e.g. "Multi-column layout drops the last paragraph when the document ends mid-page."
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect to happen?
+      placeholder: e.g. "The last paragraph should render in the next column instead of being clipped."
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: How can we reproduce it?
+      description: |
+        A minimal markdown file plus the exact `scroll` command
+        is the most useful form. If the bug only triggers in
+        the interactive viewer, list the keypresses too.
+      value: |
+        1. Save the following as `repro.md`:
+           ```markdown
+           <!-- minimal markdown that triggers the bug -->
+           ```
+        2. Run `scroll repro.md`
+        3. Press ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: |
+        Helpful to nail down terminal-specific bugs. Run
+        `scroll --print-theme | head -5` for the version of
+        scroll you're using if it's not obvious.
+      value: |
+        - scroll version (or commit):
+        - OS:
+        - Terminal emulator + version:
+        - `$TERM`:
+        - `$COLORTERM`:
+        - `$SCROLL_IMG_PROTO` (if set):
+    validations:
+      required: true
+
+  - type: textarea
+    id: extra
+    attributes:
+      label: Anything else?
+      description: |
+        Logs, screenshots, or terminal recordings (e.g. asciinema)
+        are very welcome — drop them here.
