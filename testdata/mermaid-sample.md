@@ -6,8 +6,8 @@ PATH. Without termaid, the block falls back to
 syntax-highlighted source.
 
 ```bash
-# One-time install (Go):
-go install github.com/fasouto/termaid@latest
+# One-time install (Python — termaid is on PyPI, not in Go's index):
+pip install termaid
 ```
 
 Termaid renders mermaid as Unicode box-drawing text, so labels

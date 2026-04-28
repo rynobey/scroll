@@ -154,7 +154,9 @@ Install [termaid](https://github.com/fasouto/termaid) and any
 Chromium dependency, no graphics protocol required.
 
 ```sh
-go install github.com/fasouto/termaid@latest
+pip install termaid          # PyPI package
+# or, to try it without installing:
+uvx termaid --help
 ```
 
 When termaid isn't installed, mermaid blocks fall through to

@@ -28,7 +28,8 @@ Optional but recommended:
 - `staticcheck` — `go install honnef.co/go/tools/cmd/staticcheck@latest`
 - `govulncheck` — `go install golang.org/x/vuln/cmd/govulncheck@latest`
 - `termaid` — for testing mermaid rendering:
-  `go install github.com/fasouto/termaid@latest`
+  `pip install termaid` (it's a Python package on PyPI, not a
+  Go module)
 
 ## Running the same checks CI runs
 
