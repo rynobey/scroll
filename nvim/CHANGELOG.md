@@ -9,7 +9,7 @@ This file records changes to the plugin's Lua surface only.
 
 ## [Unreleased]
 
-## [0.1.0] - 2026-04-25
+## [0.1.0] - 2026-04-28
 
 First public release. Versioned in lock-step with the binary.
 

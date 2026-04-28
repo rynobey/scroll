@@ -12,7 +12,7 @@ it. Update the reference links at the bottom.
 
 ## [Unreleased]
 
-## [0.1.0] - 2026-04-25
+## [0.1.0] - 2026-04-28
 
 First public release.
 

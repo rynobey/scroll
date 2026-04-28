@@ -30,10 +30,9 @@ broken state.
 
 ### Repository state
 
-- [ ] On `main`. `git rev-parse --abbrev-ref HEAD` says `main`.
-- [ ] Working tree clean. `git status` is empty.
-- [ ] Up-to-date with the remote. `git fetch && git status -uno`
-      reports "Your branch is up to date with 'origin/main'".
+- [ ] On `main` and up-to-date with the remote.
+      `git checkout main && git pull`.
+- [ ] Working tree clean (no untracked or modified files).
 - [ ] The latest `ci.yml` run on `main` is green
       ([Actions tab](https://github.com/rynobey/scroll/actions/workflows/ci.yml)).
 
@@ -84,9 +83,12 @@ The convention is documented in
 
 ## Commit and push
 
-- [ ] `git add CHANGELOG.md && git commit -m "release: vX.Y.Z"`.
+- [ ] `git add CHANGELOG.md nvim/CHANGELOG.md` (and any other
+      release-prep edits).
+- [ ] `git commit -m "release: vX.Y.Z"`.
 - [ ] `git push origin main`.
-- [ ] Wait for `ci.yml` to go green on the push commit.
+- [ ] Wait for `ci.yml` to go green on the push commit
+      ([Actions tab](https://github.com/rynobey/scroll/actions/workflows/ci.yml)).
       **Don't tag if the workflow's still running or red** —
       a tagged release built from a broken commit is much
       worse than a delayed release.
