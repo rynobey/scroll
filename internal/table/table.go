@@ -489,6 +489,7 @@ func truncateToLine(cell Cell, width int) inline.Line {
 			Style:    t.Style,
 			LinkHref: t.LinkHref,
 		})
+		used = width
 		break
 	}
 	return line

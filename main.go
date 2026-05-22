@@ -1,7 +1,9 @@
-// scroll — a terminal markdown viewer.
+// scroll — a terminal markdown viewer. This binary is being built
+// incrementally alongside sesh; long-term it will live in its own repo.
 //
-// CLI entrypoint. The actual rendering and viewer logic live under
-// internal/render and cmd/. See docs/design.md for architecture.
+// Current capabilities: static render (--static) of a markdown file.
+// Interactive viewer, tables, navigation, config loading, and theming
+// land in subsequent tranches.
 package main
 
 import (
@@ -24,16 +26,7 @@ func main() {
 	flag.Usage = func() {
 		fmt.Fprintln(os.Stderr, "usage: scroll [flags] <file.md>")
 		fmt.Fprintln(os.Stderr, "       scroll [flags] -      (read stdin)")
-		fmt.Fprintln(os.Stderr)
-		fmt.Fprintln(os.Stderr, "Flags:")
-		flag.VisitAll(func(f *flag.Flag) {
-			name, usage := flag.UnquoteUsage(f)
-			if name == "" {
-				fmt.Fprintf(os.Stderr, "  --%s\n    \t%s\n", f.Name, usage)
-			} else {
-				fmt.Fprintf(os.Stderr, "  --%s %s\n    \t%s\n", f.Name, name, usage)
-			}
-		})
+		flag.PrintDefaults()
 	}
 	flag.Parse()
 

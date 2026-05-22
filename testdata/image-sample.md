@@ -1,14 +1,11 @@
 # Image rendering sample
 
 This document exercises every code path in scroll's inline-image
-support. Open it with `scroll testdata/image-sample.md` from the
-repo root. The default impression-rendering path (Blocks /
-FineBlocks) renders these via coloured Unicode block glyphs on
-any truecolor terminal. To opt into the experimental
-pixel-accurate Kitty path on Kitty / WezTerm / Ghostty, launch
-with `SCROLL_IMG_PROTO=kitty,fineblocks,blocks`. Without
-truecolor support you'll see the `[image: …]` placeholder
-instead.
+support. Open it with `scroll scroll/testdata/image-sample.md` from
+the repo root. In a terminal that announces graphics support
+(Kitty, WezTerm, Ghostty, foot — see `imgproto.Detect`), the four
+images below render via the Kitty graphics protocol. In any other
+terminal you'll see the textual `[image: …]` placeholder instead.
 
 If you're inside tmux, you also need
 
@@ -16,8 +13,9 @@ If you're inside tmux, you also need
 set -g allow-passthrough on
 ```
 
-in `~/.config/tmux/tmux.conf`. Without it tmux silently
-swallows the escape and the image area shows as a blank gap.
+in `~/.config/tmux/tmux.conf` (or wherever your sesh tmux config
+lives). Without it tmux silently swallows the escape and the image
+area shows as a blank gap.
 
 ## 1. Wide landscape (800×200)
 

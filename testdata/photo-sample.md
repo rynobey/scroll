@@ -1,30 +1,24 @@
 # Real-photo image sample
 
-These are NASA Photojournal images (public domain, no
-attribution required) at small thumbnail sizes. Use this to
-see how scroll's **impression-rendering** path handles real
-photographic content — gradients, skin tones, fine detail,
-mixed exposure. The output is recognisable but visibly low
-resolution; for pixel-accurate rendering, opt into the
-experimental Kitty path (below).
+These are NASA Photojournal images (public domain, no attribution
+required) at small thumbnail sizes. Use this to see how scroll's
+half-block renderer handles real photographic content — gradients,
+skin tones, fine detail, mixed exposure.
 
 Open with:
 
 ```
-scroll testdata/photo-sample.md
+scroll scroll/testdata/photo-sample.md
 ```
 
-In gnome-terminal / Tilix / Konsole / xterm etc., these
-render via Unicode quadrant + sextant glyphs (`Blocks`
-protocol) on truecolor SGR. With the patched fineblocks font
-installed, scroll auto-promotes to the higher-resolution
-fineblocks impression. In Kitty / WezTerm / Ghostty, opt into
-pixel-accurate rendering with
-`SCROLL_IMG_PROTO=kitty,fineblocks,blocks`.
+In gnome-terminal / Tilix / Konsole / xterm etc., these render via
+the `▀` half-block fallback (truecolor SGR). In Kitty / WezTerm /
+Ghostty they render via the native graphics protocol at full
+resolution.
 
-To force a specific impression path for comparison, set
-`SCROLL_IMG_PROTO=blocks` or `SCROLL_IMG_PROTO=fineblocks`
-before launching.
+If you want to force one or the other for comparison, set
+`SCROLL_IMG_PROTO=halfblock` or `SCROLL_IMG_PROTO=kitty` before
+launching.
 
 ## 1. Earth view
 
@@ -35,11 +29,10 @@ ground gradients — good for catching colour banding.
 
 ## 2. Nebula
 
-Vibrant emission-line colours over a dark background —
-exercises the dynamic range of the impression renderer. Watch
-the bright core: block-based impressions tend to dim small
-bright features because each cell averages multiple pixels into
-a 2-colour fit.
+Vibrant emission-line colours over a dark background — exercises
+the dynamic range of the half-block renderer. Watch the bright
+core: half-block tends to dim small bright features because each
+cell averages two pixels.
 
 ![Galactic nebula (NASA PIA22081)](images/nebula.jpg)
 
@@ -115,14 +108,12 @@ differences would show as visible cell tiles.
 
 ## Tips for evaluating the output
 
-- **Resize the terminal** while the doc is open. Live-reload +
-  column-width-aware sizing means each resize re-renders the
-  image to the new dimensions.
-- **Compare block impression vs fineblocks vs Kitty** by
-  toggling `SCROLL_IMG_PROTO=blocks` / `fineblocks` /
-  `kitty,fineblocks,blocks`.
-- **Squint from a few feet away.** Block-based impressions look
-  pixelated up close but tend to read as a recognisable photo
-  at normal viewing distance. If it doesn't, your terminal
-  might be inserting line spacing between rows; look for a
-  "cell height" or "line spacing" knob.
+- **Resize the terminal** while the doc is open. Live-reload + the
+  column-width-aware sizing means each resize re-renders the image
+  to the new dimensions.
+- **Compare half-block vs Kitty** by toggling `SCROLL_IMG_PROTO`.
+- **Squint at the image** from a few feet away. Half-block looks
+  pixelated up close but tends to read as a recognisable photo at
+  normal viewing distance. If it doesn't, your terminal might be
+  inserting line spacing between rows; look for a "cell height" or
+  "line spacing" knob.

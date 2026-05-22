@@ -344,9 +344,9 @@ func (m model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	}
 
 	// Extra quit keys (comma-separated list) declared via
-	// SCROLL_QUIT_KEYS. Lets a host CLI map arbitrary keys to
-	// "close scroll" — useful when scroll is launched as a popup
-	// from an outer app and the popup wants its own dismiss key.
+	// SCROLL_QUIT_KEYS. Lets the parent process map arbitrary keys
+	// to "close scroll" — used by sesh-cheatsheet to make alt+h
+	// toggle the cheatsheet.
 	if extra := os.Getenv("SCROLL_QUIT_KEYS"); extra != "" {
 		for _, qk := range strings.Split(extra, ",") {
 			if strings.TrimSpace(qk) == key {
@@ -1945,7 +1945,8 @@ func (m model) renderSearchPrompt() string {
 // rendered by scroll itself (dogfooding) via renderHelp.
 // helpMarkdownWide is the 4-column layout shown on wide terminals
 // (≥ 160 cols). Halves the vertical extent of each section by
-// pairing rows side-by-side.
+// pairing rows side-by-side, matching the sesh cheatsheet's wide
+// variant.
 const helpMarkdownWide = "# scroll — keybindings\n" +
 	"\n" +
 	"## Scrolling\n" +
@@ -2127,7 +2128,8 @@ func (m model) renderHelp() string {
 	helpTheme.H1.Align = "center"
 	helpTheme.H2.Align = "center"
 	// Always render in a single document-column; the wide variant
-	// uses 4-column tables to spread keys side-by-side.
+	// uses 4-column tables to spread keys side-by-side, matching
+	// the sesh cheatsheet layout.
 	helpTheme.Columns = 1
 	src := helpMarkdown
 	if m.width >= 160 {
